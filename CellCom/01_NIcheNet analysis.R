@@ -390,7 +390,7 @@ save_vio_pdf(res_il1$plots, file.path(out_dir, "IL1_gene_CD14_HC_vs_E250K.pdf"))
 print(res_ifn$stats, row.names = FALSE)
 print(res_il1$stats, row.names = FALSE)
 
-#####(4) showing gene sets and mapping
+#####(4) showing gene sets and mapping by violinplots
 IFN_show <- c("DDX58","GBP1","JAK2","MX1","FOS","JUNB","KLF4",
               "ERAP2","GADD45B","KLF6","SMURF2")
 
@@ -467,4 +467,73 @@ res_il1$panel
 
 print(res_ifn$stats, row.names = FALSE)
 print(res_il1$stats, row.names = FALSE)
+
+#####(5) showing gene sets by barplot
+IFN_show <- c("DDX58","GBP1","JAK2","MX1","FOS","JUNB","KLF4",
+              "ERAP2","GADD45B","KLF6","SMURF2")
+IL1_show <- c("ALOX5AP","ICAM1","ITGAV","ITGA5","VEGFA","BHLHE40","HMOX1",
+              "BIRC2","CD82","IER3","SMAD3","STAT5A","ULK1","VDR",
+              "KLF10","SMAD7","SMURF2","DDIT4","ELK3","BMPR2")
+
+mut_hc  <- "Healthy controls"
+mut_i67 <- "I67R/K781TfsTer7"
+mut_e25 <- "E250K"
+cell_use <- "CD14 Monocyte"
+
+library(Seurat); library(ggplot2); library(dplyr)
+
+fc_bar <- function(sce, genes, mut_pat, pat_lab, flip = TRUE, bar_width = 0.65,
+                   up_col = "#6699CC", down_col = "#375093",
+                   cell = cell_use, assay = "RNA", pseudocount = 0.01) {
+  genes <- genes[genes %in% rownames(sce[[assay]])]
+  if (length(genes) == 0) stop("no valid genes in assay")
+  
+  md <- sce@meta.data
+  keep <- rownames(md)[md$celltype == cell & md$mutation %in% c(mut_hc, mut_pat)]
+  sub <- sce[, keep]
+  grp <- ifelse(as.character(sub@meta.data$mutation) == mut_hc, "HC", pat_lab)
+  expr <- tryCatch(GetAssayData(sub, assay = assay, layer = "data"),
+                   error = function(e) GetAssayData(sub, assay = assay, slot = "data"))
+  
+  mean_hc  <- rowMeans(as.matrix(expr[, grp == "HC", drop = FALSE]))
+  mean_pat <- rowMeans(as.matrix(expr[, grp == pat_lab, drop = FALSE]))
+  
+  df <- data.frame(gene = genes, mean_hc = mean_hc[genes], mean_pat = mean_pat[genes],
+                   log2fc = log2((mean_pat[genes] + pseudocount) / (mean_hc[genes] + pseudocount)))
+  df$dir <- ifelse(df$log2fc >= 0, "up", "down")
+  df <- df[order(df$log2fc, decreasing = TRUE), ]
+  
+  if (flip) {
+    df$gene <- factor(df$gene, levels = rev(df$gene))
+    p <- ggplot(df, aes(x = gene, y = log2fc, fill = dir)) +
+      geom_col(width = bar_width) + coord_flip() +
+      theme(axis.text.y = element_text(size = 9))
+  } else {
+    df$gene <- factor(df$gene, levels = df$gene)
+    p <- ggplot(df, aes(x = gene, y = log2fc, fill = dir)) +
+      geom_col(width = bar_width) +
+      theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 8))
+  }
+  
+  p + scale_fill_manual(values = c("up" = up_col, "down" = down_col)) +
+    scale_y_continuous(expand = c(0, 0)) +
+    theme_classic() + xlab(NULL) + ylab(paste0("log2FC (", pat_lab, " / HC)")) +
+    theme(legend.position = "none", axis.text = element_text(colour = "black"),
+          axis.text.y = element_text(colour = "black")) -> p
+  
+  list(plot = p, df = df)
+}
+
+fc_ifn_v <- fc_bar(pbmc1, IFN_show, mut_i67, "I67R", flip = FALSE)
+fc_ifn_h <- fc_bar(pbmc1, IFN_show, mut_i67, "I67R", flip = TRUE)
+fc_ifn_v$plot; fc_ifn_h$plot
+
+fc_il1_v <- fc_bar(pbmc1, IL1_show, mut_e25, "E250K", flip = FALSE)
+fc_il1_h <- fc_bar(pbmc1, IL1_show, mut_e25, "E250K", flip = TRUE)
+fc_il1_v$plot; fc_il1_h$plot
+print(fc_ifn_h$df, row.names = FALSE)
+print(fc_il1_h$df, row.names = FALSE)
+
+fc_ifn_h$plot|fc_il1_h$plot
+
 
