@@ -42,7 +42,7 @@ table(sex_ration)
 ######sup  pathway prop pie
 pathway_col<-c(
   "NFKB"="#B3D1E7",
-  "Inflammasome"="#B07A99",
+  "Inflammasome"="#6699CC",
   "Immune metabolism"="#847AB3",
   "Interferon regulation"="#EC706E",
   "IECD"="#FEC260",
@@ -439,6 +439,104 @@ age_density3plots<-distri_age_sex(
   med_male_col="#003D81", med_female_col="#8C2522", med_overall_col="#333333",
   med_lwd=0.7, line_w=0.8, fill_alpha=0.25, text_size=2.8)
 age_density3plots
+
+##dashed
+distri_age_sex <- function(male_col = "#0072B2", female_col = "#AF478A",
+                           med_male_col = "#003D81", med_female_col = "#8C2522",
+                           med_overall_col = "#333333", med_lwd = 0.7,
+                           line_w = 0.8, fill_alpha = 0.25, text_size = 2.8) {
+  library(openxlsx); library(ggplot2); library(dplyr); library(patchwork)
+  
+  metainfo <- read.xlsx("0903_Clean case.xlsx")
+  metainfo$ID <- trimws(metainfo$ID)
+  metainfo$sex <- tolower(trimws(metainfo$sex))
+  metainfo$sex[metainfo$sex=="m"] <- "male"; metainfo$sex[metainfo$sex=="f"] <- "female"
+  
+  clin <- read.xlsx("code\\Clinical data.xlsx", colNames=FALSE)
+  pids <- trimws(as.character(clin[1, 3:ncol(clin)]))
+  extr <- function(x) { x <- trimws(as.character(x)); x[grepl("not available|^$|^na$",x,ignore.case=TRUE)] <- NA; as.numeric(gsub("[^0-9.]","",x)) }
+  age_df <- data.frame(ID=pids,
+                       onset=extr(clin[grep("onset",clin[,1],ignore.case=TRUE)[1], 3:ncol(clin)]),
+                       diag =extr(clin[grep("diagnosis",clin[,1],ignore.case=TRUE)[1], 3:ncol(clin)]),
+                       stringsAsFactors=FALSE)
+  df <- merge(metainfo[,c("ID","sex")], age_df, by="ID", all.x=TRUE)
+  df$delay <- df$diag - df$onset
+  df <- df[!is.na(df$sex) & df$sex %in% c("male","female") & !is.na(df$onset), ]
+  df$sex <- factor(df$sex, levels=c("male","female"))
+  sex_colors <- c("male"=male_col, "female"=female_col)
+  
+  kw <- list(onset=kruskal.test(onset~sex,df), diag=kruskal.test(diag~sex,df), delay=kruskal.test(delay~sex,df))
+  cat("Kruskal-Wallis p -- onset:",round(kw$onset$p.value,4)," diag:",round(kw$diag$p.value,4)," delay:",round(kw$delay$p.value,4),"\n")
+  
+  med <- c(male=median(df$onset[df$sex=="male"],na.rm=TRUE),
+           female=median(df$onset[df$sex=="female"],na.rm=TRUE),
+           overall=median(df$onset,na.rm=TRUE))
+  cat("Onset median -- male:",med["male"]," female:",med["female"]," overall:",med["overall"],"\n")
+  
+  p_lab <- function(pv) ifelse(pv<0.001,"p < 0.001",paste0("p = ",round(pv,3)))
+  
+  base_th <- theme_bw() + theme(
+    panel.border = element_blank(),
+    axis.line = element_blank(),
+    
+    panel.grid.major.x = element_line(color="#d5d5d5", linetype="33", linewidth=0.3),
+    
+    panel.grid.major.y = element_line(color="#c8c8c8", linetype="12", linewidth=0.45),
+    
+    panel.grid.minor = element_blank(),
+    axis.text = element_text(color="black",size=9,face="plain"),
+    axis.title = element_text(color="black",size=10,face="plain"),
+    plot.title = element_text(size=11,face="plain",hjust=0.5),
+    legend.text = element_text(size=8,face="plain"),
+    legend.key.size = unit(0.35,"cm"),
+    legend.position = "bottom"
+  )
+  
+  # --- Plot 1: onset ---
+  p1 <- ggplot(df, aes(x=onset, fill=sex, color=sex)) +
+    geom_density(linewidth=line_w, alpha=fill_alpha) +
+    geom_vline(xintercept=med["male"],    color=med_male_col,    linetype="dashed", linewidth=med_lwd) +
+    geom_vline(xintercept=med["female"],  color=med_female_col,  linetype="dashed", linewidth=med_lwd) +
+    geom_vline(xintercept=med["overall"], color=med_overall_col, linetype="dotted", linewidth=med_lwd) +
+    annotate("text", x=Inf, y=Inf, label=paste0("Male median: ",   med["male"],    " y"),
+             color=med_male_col,    size=text_size*0.85, hjust=1.1, vjust=1.6) +
+    annotate("text", x=Inf, y=Inf, label=paste0("Female median: ", med["female"],  " y"),
+             color=med_female_col,  size=text_size*0.85, hjust=1.1, vjust=3.0) +
+    annotate("text", x=Inf, y=Inf, label=paste0("Overall median: ",med["overall"], " y"),
+             color=med_overall_col, size=text_size*0.85, hjust=1.1, vjust=4.4) +
+    annotate("text", x=-Inf, y=Inf, label=paste0("Kruskal-Wallis\n",p_lab(kw$onset$p.value)),
+             hjust=-0.1, vjust=1.3, size=text_size, color="black") +
+    scale_fill_manual(values=sex_colors, labels=c("Male","Female")) +
+    scale_color_manual(values=sex_colors, labels=c("Male","Female")) +
+    labs(title="Age of onset", x="Years", y="Density", fill=NULL, color=NULL) +
+    base_th + theme(plot.margin=margin(8,4,8,8))
+  
+  # --- Plot 2: diagnosis age ---
+  p2 <- ggplot(df, aes(x=diag, fill=sex, color=sex)) +
+    geom_density(linewidth=line_w, alpha=fill_alpha) +
+    annotate("text", x=Inf, y=Inf, label=paste0("Kruskal-Wallis\n",p_lab(kw$diag$p.value)), hjust=1.1, vjust=1.3, size=text_size, color="black") +
+    scale_fill_manual(values=sex_colors) + scale_color_manual(values=sex_colors) +
+    labs(title="Age of diagnosis", x="Years", y=NULL, fill=NULL, color=NULL) +
+    base_th + theme(plot.margin=margin(8,4,8,0), axis.title.y=element_blank(), axis.text.y=element_blank(), axis.ticks.y=element_blank())
+  
+  # --- Plot 3: diagnostic delay ---
+  p3 <- ggplot(df, aes(x=delay, fill=sex, color=sex)) +
+    geom_density(linewidth=line_w, alpha=fill_alpha) +
+    annotate("text", x=Inf, y=Inf, label=paste0("Kruskal-Wallis\n",p_lab(kw$delay$p.value)), hjust=1.1, vjust=1.3, size=text_size, color="black") +
+    scale_fill_manual(values=sex_colors) + scale_color_manual(values=sex_colors) +
+    labs(title="Diagnostic delay", x="Years", y=NULL, fill=NULL, color=NULL) +
+    base_th + theme(plot.margin=margin(8,4,8,0), axis.title.y=element_blank(), axis.text.y=element_blank(), axis.ticks.y=element_blank())
+  
+  wrap_plots(p1, p2, p3, ncol=3) + plot_layout(guides="collect") & theme(legend.position="bottom")
+}
+
+age_density3plots <- distri_age_sex(
+  male_col="#0072B2", female_col="#AF478A",
+  med_male_col="#003D81", med_female_col="#8C2522", med_overall_col="#333333",
+  med_lwd=0.7, line_w=0.8, fill_alpha=0.25, text_size=2.8)
+age_density3plots
+
+
 
 ##(a) check median onset age
 Clinical_data<-read.xlsx("E:\\Cohort PPT\\JIA\\code\\Clinical data.xlsx")
