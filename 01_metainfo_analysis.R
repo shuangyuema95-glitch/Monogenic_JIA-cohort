@@ -1020,37 +1020,28 @@ p_dot <- plot_gene_domain_dot(genemeta); print(p_dot)
 p_sq  <- plot_gene_domain_dot(genemeta, square = TRUE); print(p_sq)
 
 ######7 CADD and frequency
-library(openxlsx); library(ggplot2); library(dplyr); library(patchwork)
+library(openxlsx); library(ggplot2); library(dplyr); library(ggrepel)
+
 genemeta <- read.xlsx("C:/Users/Administrator/Desktop/15个基因已发表突变中是JIA 表型的搜集/score_meta.xlsx")
-data1<-genemeta[which(!is.na(genemeta$CADD)),]%>%filter(!is.na(GnomadV4))
-plot_cadd_gnomad <- function(data, x_var = "CADD", point_size = 3, point_stroke = 0,
-                             gene_order = c("TNFRSF1A","NLRP3","COPA","TNFAIP3","PSTPIP1","ADA2","LACC1","MVK","LPIN2","ELF4"),
-                             title = "Summary of genes associated with arthritis"){
-  library(ggplot2); library(dplyr)
-  data$Gene <- factor(data$Gene, levels = gene_order)
-  gene_colors <- c("TNFRSF1A"="#FEC260","NLRP3"="#FEC260","COPA"="#FEC260","TNFAIP3"="#FEC260","PSTPIP1"="#FEC260",
-                   "ADA2"="#6699CC","LACC1"="#6699CC","MVK"="#6699CC","LPIN2"="#6699CC",
-                   "ELF4"="#AF478A")
-  if(x_var == "CADD"){
-    p <- ggplot(data, aes(x = CADD, y = GnomadV4, fill = Gene)) +
-      geom_point(size = point_size, shape = 21, stroke = point_stroke, color = "black") +
-      geom_vline(xintercept = 20, linetype = "dashed", color = "grey50") +
-      scale_y_log10() + scale_fill_manual(values = gene_colors, guide = "none") +
-      labs(x = "CADD score", y = "gnomAD AF (log10)")
-  } else {
-    p <- ggplot(data, aes(x = GnomadV4, y = CADD, fill = Gene)) +
-      geom_point(size = point_size, shape = 21, stroke = point_stroke, color = "black") +
-      geom_hline(yintercept = 20, linetype = "dashed", color = "grey50") +
-      scale_x_log10() + scale_fill_manual(values = gene_colors, guide = "none") +
-      labs(x = "gnomAD AF", y = "CADD score")
-  }
-  p + facet_wrap(~ Gene, nrow = 2, scales = "free") +
-    ggtitle(title) + theme_bw() +
-    theme(axis.text = element_text(color = "black"),
-          plot.title = element_text(hjust = 0.5, size = 12, face = "bold"),
-          strip.text = element_text(face = "bold", size = 9),
-          panel.grid = element_blank(), legend.position = "none")
-}
-p1 <- plot_cadd_gnomad(data1, x_var = "CADD", point_size = 2.6,point_stroke = 0.5)
-#p2 <- plot_cadd_gnomad(data1, x_var = "AF", point_stroke = 0.5)
-p1
+genemeta$CADD <- suppressWarnings(as.numeric(genemeta$CADD))
+genemeta$GnomadV4 <- suppressWarnings(as.numeric(genemeta$GnomadV4))
+data1 <- genemeta %>% filter(!is.na(CADD), !is.na(GnomadV4))
+
+ps <- data1 %>% filter(Gene == "PSTPIP1")
+ps$lab <- ifelse(!is.na(ps$CADD) & ps$CADD < 20, as.character(ps$Usual.name), NA)
+
+print(ps %>% arrange(GnomadV4) %>% select(Usual.name, CADD, GnomadV4), row.names = FALSE)
+cat("GnomadV4 class:", class(ps$GnomadV4), "| min:", min(ps$GnomadV4, na.rm = TRUE), "\n")
+
+ggplot(ps, aes(x = CADD, y = GnomadV4)) +
+  geom_point(shape = 21, fill = "#FEC260", color = "black", size = 2.6, stroke = 0.5) +
+  geom_text_repel(aes(label = lab), size = 2.1, color = "black",
+                  na.rm = TRUE, max.overlaps = Inf, segment.size = 0.2) +
+  geom_vline(xintercept = 20, linetype = "dashed", color = "grey50") +
+  scale_y_log10() +
+  labs(x = "CADD score", y = "gnomAD AF (log10)", title = "PSTPIP1") +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        panel.grid = element_blank(),
+        axis.text = element_text(color = "black"))
+
