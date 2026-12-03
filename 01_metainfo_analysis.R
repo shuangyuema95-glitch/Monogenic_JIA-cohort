@@ -962,62 +962,127 @@ p
 
 ####(2) Merge all domains of all genes at one bubble plot
 library(ggplot2); library(dplyr);library(openxlsx)
-genemeta<-read.xlsx("C:\\Users\\Administrator\\Desktop\\15个基因已发表突变中是JIA 表型的搜集\\score_meta.xlsx")
+library(openxlsx); library(dplyr); library(ggplot2)
+genemeta <- read.xlsx("C:\\Users\\Administrator\\Desktop\\15个基因已发表突变中是JIA 表型的搜集\\score_meta.xlsx")
+len_col <- grep("length", colnames(genemeta), ignore.case=TRUE, value=TRUE)
+genemeta$domain_length <- as.numeric(genemeta[[len_col]])
+
+gm <- genemeta[!is.na(genemeta$Domain) & !genemeta$Domain %in% c("\\","NA",""), ]
+gm$Domain_short <- gsub(" domain", "", gm$Domain, ignore.case=TRUE)
+
 AR  <- c("ADA2","LACC1","MVK","LPIN2")
 AD  <- c("TNFRSF1A","NLRP3","COPA","NOD2","PSTPIP1","UNC93B1","TNFAIP3","RAC2","SOCS1")
 XLR <- c("ELF4","XIAP")
 mech_colors <- c("AR"="#6699CC", "AD"="#FEC260", "XLR"="#AF478A")
-mech_order <- c("AR","AD","XLR")
+mech_order  <- c("AR","AD","XLR")
 
+gene_k <- gm %>% count(Gene, Domain_short) %>% count(Gene, name="k")
+keep_gene <- gene_k$Gene[gene_k$k >= 2]
+gm <- gm %>% filter(Gene %in% keep_gene)
 
-plot_gene_domain_dot <- function(genemeta,
+gene_domain_test <- function(df, gene, baseline=c("uniform","length"), B=10000, seed=1) {
+  baseline <- match.arg(baseline)
+  set.seed(seed)
+  sub <- df %>% filter(Gene == gene)
+  tab <- sort(table(sub$Domain_short), decreasing=TRUE)
+  dom <- names(tab); n <- sum(tab); k <- length(tab)
+  obs <- as.integer(tab)
+  
+  if (baseline == "length") {
+    Ltab <- sub %>% distinct(Domain_short, domain_length)
+    L <- as.numeric(Ltab$domain_length[match(dom, Ltab$Domain_short)])
+    p0 <- L/sum(L)
+  } else {
+    p0 <- rep(1/k, k)
+  }
+  E <- n*p0
+  
+  if (k >= 2) {
+    chi <- sum((obs-E)^2/E)
+    gof_p <- pchisq(chi, df=k-1, lower.tail=FALSE)
+    sim <- rmultinom(B, n, p0)
+    sim_chi <- colSums((sim-E)^2/E)
+    overall_perm <- (1+sum(sim_chi>=chi))/(B+1)
+    perm_p <- sapply(1:k, function(i) (1+sum(sim[i,]>=obs[i]))/(B+1))
+  } else {
+    chi <- NA_real_; gof_p <- NA_real_; overall_perm <- NA_real_; perm_p <- 1
+  }
+  
+  data.frame(gene=gene, baseline=baseline, n=n, k=k, domain=dom, obs=obs,
+             exp=round(E,2), prop=round(obs/n,3), p0=round(p0,3),
+             chi_contrib=if(k>=2) round((obs-E)^2/E,3) else NA_real_,
+             gof_chi2=round(chi,3), gof_p=round(gof_p,4),
+             overall_perm_p=round(overall_perm,4), perm_p=round(perm_p,4))
+}
+
+run_all <- function(df, baseline, B=10000, seed=1) {
+  res <- do.call(rbind, lapply(sort(unique(df$Gene)),
+                               function(g) gene_domain_test(df, g, baseline, B, seed)))
+  res$perm_padj <- round(p.adjust(res$perm_p, method="BH"), 4)
+  res
+}
+
+res_uniform <- run_all(gm, "uniform")
+res_length  <- run_all(gm, "length")
+res_uniform
+res_uniform[res_uniform$perm_padj<0.05,]
+res_length[res_length$perm_padj<0.05,]
+results<-list(
+  sameprop=res_uniform,
+  domainprop=res_length
+)
+openxlsx::write.xlsx(results,file="E:\\Cohort PPT\\JIA\\code\\domain_permutationPvalue.xlsx")
+
+plot_gene_domain_dot <- function(df,
                                  mech_colors = c("AR"="#6699CC","AD"="#FEC260","XLR"="#AF478A"),
                                  mech_order = c("AR","AD","XLR"),
-                                 square = FALSE, show_pct = FALSE){
-  gm <- genemeta[!is.na(genemeta$Domain) & !genemeta$Domain %in% c("\\","NA",""), ]
-  gm$Domain_short <- gsub(" domain", "", gm$Domain, ignore.case = TRUE)
-  mech_of <- function(g) factor(ifelse(g %in% AR, "AR", ifelse(g %in% AD, "AD", "XLR")), levels = mech_order)
-  gn <- gm %>% count(Gene, name = "n"); gn$mech <- mech_of(gn$Gene)
+                                 square = FALSE, show_pct = FALSE) {
+  gk <- df %>% count(Gene, Domain_short) %>% count(Gene, name="k")
+  df <- df %>% filter(Gene %in% gk$Gene[gk$k >= 2])
+  mech_of <- function(g) factor(ifelse(g %in% AR, "AR", ifelse(g %in% AD, "AD", "XLR")), levels=mech_order)
+  gn <- df %>% count(Gene, name="n"); gn$mech <- mech_of(gn$Gene)
   gene_order <- gn %>% arrange(mech, desc(n)) %>% pull(Gene)
-  df <- gm %>% count(Gene, Domain_short, name = "n") %>% group_by(Gene) %>% mutate(prop = n/sum(n)) %>% ungroup()
-  df$Gene <- factor(df$Gene, levels = gene_order)
-  df <- df %>% arrange(Gene, desc(n))
-  df$dom_id <- factor(paste0(as.character(df$Gene), "_", df$Domain_short),
-                      levels = unique(paste0(as.character(df$Gene), "_", df$Domain_short)))
-  df$mech <- mech_of(df$Gene)
-  dom_lab <- setNames(as.character(df$Domain_short), as.character(df$dom_id))
-  block_bounds <- df %>% group_by(Gene) %>% summarise(xmax = max(as.numeric(dom_id)) + 0.5, .groups = "drop")
-  mech_sep <- gn %>% group_by(mech) %>% summarise(ymax = max(as.numeric(factor(Gene, levels = gene_order))) + 0.5, .groups = "drop") %>% pull(ymax)
+  d <- df %>% count(Gene, Domain_short, name="n") %>% group_by(Gene) %>% mutate(prop=n/sum(n)) %>% ungroup()
+  d$Gene <- factor(d$Gene, levels=gene_order)
+  d <- d %>% arrange(Gene, desc(n))
+  d$dom_id <- factor(paste0(as.character(d$Gene), "_", d$Domain_short),
+                     levels=unique(paste0(as.character(d$Gene), "_", d$Domain_short)))
+  d$mech <- mech_of(d$Gene)
+  dom_lab <- setNames(as.character(d$Domain_short), as.character(d$dom_id))
+  block_bounds <- d %>% group_by(Gene) %>% summarise(xmax=max(as.numeric(dom_id))+0.5, .groups="drop")
+  mech_sep <- gn %>% group_by(mech) %>% summarise(ymax=max(as.numeric(factor(Gene, levels=gene_order)))+0.5, .groups="drop") %>% pull(ymax)
   mech_sep <- mech_sep[-length(mech_sep)]
-  p <- ggplot(df, aes(x = dom_id, y = Gene))
-  if(square){
-    p <- p + geom_point(aes(size = prop, fill = mech), shape = 22, color = "white", linewidth = 0.3, alpha = 0.9)
+  
+  p <- ggplot(d, aes(x=dom_id, y=Gene))
+  if (square) {
+    p <- p + geom_point(aes(size=prop, fill=mech), shape=22, color="white", linewidth=0.3, alpha=0.9)
   } else {
-    p <- p + geom_point(aes(size = prop, color = mech), alpha = 0.85)
+    p <- p + geom_point(aes(size=prop, color=mech), alpha=0.85)
   }
-  if(show_pct)
-    p <- p + geom_text(aes(label = paste0(round(prop*100, 1), "%")), size = 2.5, color = "black")
+  if (show_pct) p <- p + geom_text(aes(label=paste0(round(prop*100,1), "%")), size=2.5, color="black")
   p <- p +
-    scale_x_discrete(labels = dom_lab) +
-    geom_vline(data = block_bounds, aes(xintercept = xmax), linetype = "dashed", color = "grey60", linewidth = 0.3) +
-    geom_hline(yintercept = mech_sep, linetype = "solid", color = "grey20", linewidth = 0.5) +
-    labs(x = NULL, y = NULL) +
+    scale_x_discrete(labels=dom_lab) +
+    geom_vline(data=block_bounds, aes(xintercept=xmax), linetype="dashed", color="grey60", linewidth=0.3) +
+    geom_hline(yintercept=mech_sep, linetype="solid", color="grey20", linewidth=0.5) +
+    labs(x=NULL, y=NULL) +
     theme_classic() +
-    theme(panel.border = element_rect(colour = "black", fill = NA, linewidth = 0.6),
-          panel.grid.major.y = element_line(colour = "grey90", linewidth = 0.25, linetype = "dashed"),
-          axis.text.x = element_text(angle = 45, hjust = 1, color = "black"),
-          axis.text.y = element_text(color = "black"),
-          legend.title = element_blank())
-  p <- p + scale_size_area(max_size = 8, labels = scales::percent)
-  if(square){
-    p <- p + scale_fill_manual(values = mech_colors)
-  } else {
-    p <- p + scale_color_manual(values = mech_colors)
-  }
-  return(p)
+    theme(panel.border=element_rect(colour="black", fill=NA, linewidth=0.6),
+          panel.grid.major.y=element_line(colour="grey90", linewidth=0.25, linetype="dashed"),
+          axis.text.x=element_text(angle=45, hjust=1, color="black"),
+          axis.text.y=element_text(color="black"),
+          legend.title=element_blank()) +
+    scale_size_area(max_size=8, labels=scales::percent)
+  if (square) p <- p + scale_fill_manual(values=mech_colors) else p <- p + scale_color_manual(values=mech_colors)
+  p
 }
-p_dot <- plot_gene_domain_dot(genemeta); print(p_dot)
-p_sq  <- plot_gene_domain_dot(genemeta, square = TRUE); print(p_sq)
+
+p_dot <- plot_gene_domain_dot(gm); print(p_dot)
+p_sq  <- plot_gene_domain_dot(gm, square=TRUE); print(p_sq)
+
+
+
+
+
 
 ######7 CADD and frequency
 library(openxlsx); library(ggplot2); library(dplyr); library(ggrepel)
