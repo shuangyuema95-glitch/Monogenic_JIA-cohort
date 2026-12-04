@@ -92,18 +92,23 @@ A2 <- run_one("NK",              "CD14 Monocyte", L1, R1, grp_lp, all_tar,  part
 B1 <- run_one("CD16 Monocyte",   "CD14 Monocyte", L2, R2, grp_ps, all_tar2, part_tar2, "PSTPIP1_CD16")
 B2 <- run_one("pDC",             "CD14 Monocyte", L2, R2, grp_ps, all_tar2, part_tar2, "PSTPIP1_pDC")
 
-suppressPackageStartupMessages({library(ggplot2); library(dplyr)})
+save(A1,A2,B2,B2,file="./CellCom/Interscore4.Rdata")
 
 ######8 visualization (boxplot and scatter)
 suppressPackageStartupMessages({library(ggplot2); library(dplyr)})
 
+suppressPackageStartupMessages({library(ggplot2); library(dplyr)})
+
 plot_comm <- function(pos, titles, box_width = 0.45,
-                      fill = c(HC = "gray90", Patient = "#EC706E"),
-                      pt_size = 0.6, pt_col = "#EC706E",
+                      fill = c(HC = "gray90", Patient = "#FEC260"),
+                      pt_size = 0.6, pt_col = "#FEC260", pt_alpha = 0.45,
+                      split_by = c("none", "R", "T"),
+                      split_pal = c(Low = "#B5BBE3", High = "#DF6C63"),
+                      show_legend = FALSE,
                       line_col = "black", band_fill = "grey75",
-                      band_alpha = 0.30, band_level = 0.95) {
-  score_var <- "S_all"
-  inflam_col <- "auc_Inflammatory"
+                      band_alpha = 0.30, band_level = 0.99) {
+  split_by <- match.arg(split_by)
+  score_var <- "S_all"; inflam_col <- "auc_Inflammatory"
   pos$grp <- factor(ifelse(pos$group == grp_hc, "HC", "Patient"), levels = c("HC", "Patient"))
   pos$block <- factor(pos$block, levels = names(titles))
   blk <- levels(pos$block)
@@ -112,7 +117,9 @@ plot_comm <- function(pos, titles, box_width = 0.45,
                             axis.text = element_text(colour = "black"),
                             plot.title = element_text(hjust = 0.5, size = 10),
                             plot.subtitle = element_text(hjust = 0.5, size = 8),
-                            legend.position = "none")
+                            legend.position = if (show_legend) "right" else "none",
+                            legend.title = element_text(size = 8),
+                            legend.text = element_text(size = 7))
   mk_box <- function(d, ti, st) {
     p <- tryCatch(wilcox.test(d[[score_var]] ~ d$grp)$p.value, error = function(e) NA_real_)
     ggplot(d, aes(x = grp, y = .data[[score_var]], fill = grp)) +
@@ -129,18 +136,29 @@ plot_comm <- function(pos, titles, box_width = 0.45,
     rho <- if (sum(ok) > 3) suppressWarnings(cor(x[ok], y[ok], method = "spearman")) else NA_real_
     pv <- tryCatch(suppressWarnings(cor.test(x[ok], y[ok], method = "spearman")$p.value),
                    error = function(e) NA_real_)
-    ggplot(d, aes(x = .data[[score_var]], y = inflam)) +
-      geom_point(colour = pt_col, size = pt_size, alpha = 0.45) +
-      geom_smooth(method = "lm", formula = y ~ x, se = TRUE, level = band_level,
-                  colour = NA, fill = band_fill, alpha = band_alpha) +
-      geom_smooth(method = "lm", formula = y ~ x, se = FALSE,
+    lab <- paste0("rho = ", signif(rho, 2), ", p = ", signif(pv, 2), ", n = ", sum(ok))
+    if (split_by != "none") {
+      v <- d[[split_by]]
+      d$split <- factor(ifelse(v > median(v, na.rm = TRUE), "High", "Low"), levels = c("Low", "High"))
+    }
+    base_aes <- aes(x = .data[[score_var]], y = inflam)
+    g <- if (split_by == "none") {
+      ggplot(d, base_aes) + geom_point(colour = pt_col, size = pt_size, alpha = pt_alpha)
+    } else {
+      ggplot(d, aes(x = .data[[score_var]], y = inflam, colour = split)) +
+        geom_point(size = pt_size, alpha = pt_alpha) +
+        scale_colour_manual(values = split_pal, name = paste0(split_by, " level"))
+    }
+    g +
+      geom_smooth(data = d, mapping = base_aes, method = "lm", formula = y ~ x, se = TRUE,
+                  level = band_level, colour = NA, fill = band_fill, alpha = band_alpha) +
+      geom_smooth(data = d, mapping = base_aes, method = "lm", formula = y ~ x, se = FALSE,
                   colour = line_col, linewidth = 0.5) +
       geom_vline(xintercept = median(x, na.rm = TRUE), linetype = "dashed",
                  colour = "grey40", linewidth = 0.35) +
       geom_hline(yintercept = median(y, na.rm = TRUE), linetype = "dashed",
                  colour = "grey40", linewidth = 0.35) +
-      annotate("text", x = -Inf, y = Inf, hjust = -0.05, vjust = 1.5, size = 3,
-               label = paste0("rho = ", signif(rho, 2), ", p = ", signif(pv, 2), ", n = ", sum(ok))) +
+      annotate("text", x = -Inf, y = Inf, hjust = -0.05, vjust = 1.5, size = 3, label = lab) +
       labs(title = ti, subtitle = paste0("target set: ", st, " | Patient only"),
            x = "Interaction score", y = "auc_Inflammatory") + thm
   }
@@ -176,31 +194,38 @@ ttl <- c(LPIN2_CD8 = "LPIN2 | Cytotoxic CD8 T -> CD14 Mono",
 
 out <- plot_comm(rbind(A1, A2, B1, B2), ttl,
                  box_width = 0.45,
-                 fill = c(HC = "gray90", Patient = "#EC706E"),
-                 pt_size = 0.6, pt_col = "#EC706E",
+                 fill = c(HC = "gray90", Patient = "#FEC260"),
+                 pt_size = 0.63, pt_col = "#FEC260", pt_alpha = 0.45,
+                 split_by = "T",
+                 split_pal = c(Low = "#B5BBE3", High = "#EC706E"),
+                 show_legend = TRUE,
                  line_col = "black", band_fill = "grey75",
                  band_alpha = 0.30, band_level = 0.99)
 
-out$figs$LPIN2_CD8_all_box
-out$figs$LPIN2_CD8_part_box
+
+
+out$figs$LPIN2_CD8_all_sc/out$figs$LPIN2_NK_all_sc/out$figs$PSTPIP1_pDC_all_sc
+
+
+#out$figs$LPIN2_CD8_all_box
+#out$figs$LPIN2_CD8_part_box
 out$figs$LPIN2_CD8_all_sc
-out$figs$LPIN2_CD8_part_sc
+#out$figs$LPIN2_CD8_part_sc
 
-out$figs$LPIN2_NK_all_box
-out$figs$LPIN2_NK_part_box
+#out$figs$LPIN2_NK_all_box
+#out$figs$LPIN2_NK_part_box
 out$figs$LPIN2_NK_all_sc
-out$figs$LPIN2_NK_part_sc
+#out$figs$LPIN2_NK_part_sc
 
-out$figs$PSTPIP1_CD16_all_box
-out$figs$PSTPIP1_CD16_part_box
-out$figs$PSTPIP1_CD16_all_sc
-out$figs$PSTPIP1_CD16_part_sc
+# out$figs$PSTPIP1_CD16_all_box
+# out$figs$PSTPIP1_CD16_part_box
+# out$figs$PSTPIP1_CD16_all_sc
+# out$figs$PSTPIP1_CD16_part_sc
 
-out$figs$PSTPIP1_pDC_all_box
-out$figs$PSTPIP1_pDC_part_box
+#out$figs$PSTPIP1_pDC_all_box
+#out$figs$PSTPIP1_pDC_part_box
 out$figs$PSTPIP1_pDC_all_sc
-out$figs$PSTPIP1_pDC_part_sc
-
+#out$figs$PSTPIP1_pDC_part_sc
 out$box_tab
 out$cor_tab
 
@@ -293,25 +318,29 @@ out_d <- plot_comm_dens(rbind(A1, A2, B1, B2), ttl,
                         dens_pal = "Spectral", dens_bins = 8,
                         dens_alpha = c(0.25, 0.85))
 
-out_d$figs$LPIN2_CD8_all_box
-out_d$figs$LPIN2_CD8_part_box
-out_d$figs$LPIN2_CD8_all_sc
-out_d$figs$LPIN2_CD8_part_sc
 
-out_d$figs$LPIN2_NK_all_box
-out_d$figs$LPIN2_NK_part_box
-out_d$figs$LPIN2_NK_all_sc
-out_d$figs$LPIN2_NK_part_sc
+out_d$figs$LPIN2_CD8_all_sc/out_d$figs$LPIN2_NK_all_sc/out_d$figs$PSTPIP1_pDC_all_sc
 
-out_d$figs$PSTPIP1_CD16_all_box
-out_d$figs$PSTPIP1_CD16_part_box
-out_d$figs$PSTPIP1_CD16_all_sc
-out_d$figs$PSTPIP1_CD16_part_sc
 
-out_d$figs$PSTPIP1_pDC_all_box
-out_d$figs$PSTPIP1_pDC_part_box
-out_d$figs$PSTPIP1_pDC_all_sc
-out_d$figs$PSTPIP1_pDC_part_sc
-
-out_d$box_tab
-out_d$cor_tab
+# out_d$figs$LPIN2_CD8_all_box
+# out_d$figs$LPIN2_CD8_part_box
+# out_d$figs$LPIN2_CD8_all_sc
+# out_d$figs$LPIN2_CD8_part_sc
+# 
+# out_d$figs$LPIN2_NK_all_box
+# out_d$figs$LPIN2_NK_part_box
+# out_d$figs$LPIN2_NK_all_sc
+# out_d$figs$LPIN2_NK_part_sc
+# 
+# out_d$figs$PSTPIP1_CD16_all_box
+# out_d$figs$PSTPIP1_CD16_part_box
+# out_d$figs$PSTPIP1_CD16_all_sc
+# out_d$figs$PSTPIP1_CD16_part_sc
+# 
+# out_d$figs$PSTPIP1_pDC_all_box
+# out_d$figs$PSTPIP1_pDC_part_box
+# out_d$figs$PSTPIP1_pDC_all_sc
+# out_d$figs$PSTPIP1_pDC_part_sc
+# 
+# out_d$box_tab
+# out_d$cor_tab
