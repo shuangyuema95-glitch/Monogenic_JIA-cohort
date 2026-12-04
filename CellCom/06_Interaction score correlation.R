@@ -220,3 +220,13 @@ p2_all
 
 out1_int$cor_tab; out1_all$cor_tab
 out2_int$cor_tab; out2_all$cor_tab
+
+b1 <- out1_all$figs$`LPIN2 IFNG_box`   + theme(legend.position = "none")              # box: drop legend
+s1 <- out1_all$figs$`LPIN2 IFNG_sc`
+b2 <- out1_all$figs$`PSTPIP1 IL1B_box` + theme(legend.position = "none")              # box: drop legend
+s2 <- out1_all$figs$`PSTPIP1 IL1B_sc`
+
+final_fig <- (b1 | s1 | b2 | s2) + plot_layout(widths = c(0.5, 1, 0.5, 1))           # one row, 0.7 / 1 / 0.7 / 1
+
+final_fig
+
