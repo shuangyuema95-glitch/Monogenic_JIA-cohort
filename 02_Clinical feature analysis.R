@@ -223,6 +223,130 @@ View(top3)
 ##save result
 save(pheno_by_pathway,pheno_prop,file="E://Cohort PPT//JIA//code//Phenotype_prop.Rdata")
 
+######(3)评估同一个系统在不同组别之间受累的均一程度(mean) 以及相差水平(range 极差)
+load("E://Cohort PPT//JIA//code//Phenotype_prop.Rdata")
+plot_sys_consistency <- function(dat, dispersion = c("range", "iqr", "sd", "cv"),
+                                 size = 2.6, edge = 0.8, color = "#6699CC",
+                                 border = TRUE, border_col = "black",
+                                 panel_border = TRUE, panel_col = "black", panel_w = .4,
+                                 mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+                                 label = TRUE, label_size = 2.2,
+                                 xlab = "Mean positivity across pathway groups (%)",
+                                 ylab = NULL) {
+  
+  dispersion <- match.arg(dispersion)
+  
+  tab <- dat %>%
+    dplyr::filter(Evaluated_n > 0, !is.na(Percentage)) %>%
+    dplyr::group_by(System) %>%
+    dplyr::summarise(mean_pct = mean(Percentage),
+                     min_pct  = min(Percentage),
+                     max_pct  = max(Percentage),
+                     q1       = quantile(Percentage, .25),
+                     q3       = quantile(Percentage, .75),
+                     sd_pct   = sd(Percentage),
+                     n_groups = dplyr::n(),
+                     n_min    = min(Evaluated_n),
+                     pcts     = list(Percentage), .groups = "drop") %>%
+    dplyr::mutate(range_v = max_pct - min_pct,
+                  iqr_v   = q3 - q1,
+                  sd_v    = sd_pct,
+                  cv_v    = ifelse(mean_pct > 0, sd_pct / mean_pct, NA_real_),
+                  disp    = switch(dispersion, range = range_v, iqr = iqr_v,
+                                   sd = sd_v, cv = cv_v))
+  
+  if (is.null(mean_cut)) mean_cut <- mean(tab$mean_pct, na.rm = TRUE)
+  if (is.null(disp_cut)) disp_cut <- mean(tab$disp,   na.rm = TRUE)
+  
+  tab$n_high  <- vapply(tab$pcts, function(x) sum(x >= mean_cut), 0)
+  tab$pattern <- dplyr::case_when(tab$disp >= disp_cut ~ "mixed",
+                                  tab$mean_pct >= mean_cut ~ "uniformly high",
+                                  TRUE ~ "uniformly low")
+  tab <- tab[order(-tab$mean_pct), ]
+  
+  ylab <- if (is.null(ylab)) switch(dispersion,
+                                    range = "Range across groups (pp)",
+                                    iqr   = "IQR across groups (pp)",
+                                    sd    = "SD across groups (pp)",
+                                    cv    = "CV across groups")
+  
+  p <- ggplot(tab, aes(mean_pct, disp))
+  if (border) {
+    p <- p +
+      geom_point(size = size + edge, shape = 16, colour = border_col) +
+      geom_point(size = size, shape = 16, colour = color)
+  } else {
+    p <- p + geom_point(size = size, shape = 16, colour = color)
+  }
+  if (label) p <- p + ggrepel::geom_text_repel(aes(label = System),
+                                               size = label_size, max.overlaps = 20)
+  if (cuts) p <- p +
+    geom_vline(xintercept = mean_cut, linetype = "dashed", colour = "grey55", linewidth = .3) +
+    geom_hline(yintercept = disp_cut, linetype = "dashed", colour = "grey55", linewidth = .3)
+  
+  th <- theme_classic() +
+    theme(axis.text = element_text(colour = "black", size = 8),
+          axis.title = element_text(colour = "black"))
+  
+  if (panel_border) {
+    th <- th + theme(panel.border = element_rect(colour = panel_col, fill = NA,
+                                                 linewidth = panel_w),
+                     axis.line = element_blank())
+  } else {
+    th <- th + theme(axis.line = element_line(colour = "black"))
+  }
+  
+  list(plot = p + th, tab = tab[, setdiff(names(tab), "pcts")],
+       mean_cut = mean_cut, disp_cut = disp_cut)
+}
+
+# res_range <- plot_sys_consistency(pheno_by_pathway, dispersion = "range",
+#                                   size = 2.6, edge = 0.8, color = "#6699CC",
+#                                   border = TRUE, border_col = "black",
+#                                   panel_border = TRUE, panel_col = "black", panel_w = 0.4,
+#                                   mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+#                                   label = TRUE, label_size = 2.2,
+#                                   xlab = "Mean positivity across pathway groups (%)",
+#                                   ylab = "Range across groups (pp)")
+# 
+# res_iqr <- plot_sys_consistency(pheno_by_pathway, dispersion = "iqr",
+#                                 size = 2.6, edge = 0.8, color = "#6699CC",
+#                                 border = TRUE, border_col = "black",
+#                                 panel_border = TRUE, panel_col = "black", panel_w = 0.4,
+#                                 mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+#                                 label = TRUE, label_size = 2.2,
+#                                 xlab = "Mean positivity across pathway groups (%)",
+#                                 ylab = "IQR across groups (pp)")
+
+res_sd <- plot_sys_consistency(pheno_by_pathway, dispersion = "sd",
+                               size = 4.6, edge = 0.5, color = "#B5BBE3",
+                               border = TRUE, border_col = "black",
+                               panel_border = TRUE, panel_col = "black", panel_w = 0.5,
+                               mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+                               label = TRUE, label_size = 2.2,
+                               xlab = "Mean positivity across pathway groups (%)",
+                               ylab = "SD across groups (pp)")# dashed line were determined by the mean value of axis-index
+res_sd
+sprintf("%.2f", res_sd$tab$mean_pct)
+sprintf("%.2f", res_sd$ta$sd_pct)
+
+# res_cv <- plot_sys_consistency(pheno_by_pathway, dispersion = "cv",
+#                                size = 4.6, edge = 0.8, color = "#6699CC",
+#                                border = TRUE, border_col = "black",
+#                                panel_border = TRUE, panel_col = "black", panel_w = 0.1,
+#                                mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+#                                label = TRUE, label_size = 2.2,
+#                                xlab = "Mean positivity across pathway groups (%)",
+#                                ylab = "CV across groups") 
+
+(res_range$plot | res_iqr$plot) / (res_sd$plot | res_cv$plot) +
+  patchwork::plot_annotation(tag_levels = "A")
+
+res_sd$plot
+res_sd$tab
+
+
+
 
 ######3 feature proportion for each feature
 sysorder<-c(pheno_prop%>%arrange(desc(Percentage))%>%pull(System))
@@ -249,9 +373,9 @@ for(i in 1:nrow(sysdata)){
   total<-sum(features!="not available")
   present<-sum(features=="yes")
   ratio<-present/total
-  features_prop<-rbind(features_prop,c(as.character(as.matrix(sysdata[i,1:2])),round(ratio,4)))
+  features_prop<-rbind(features_prop,c(as.character(as.matrix(sysdata[i,1:2])),round(ratio,4),present,total))
 }
-colnames(features_prop)<-c("sys","fea","ratio")
+colnames(features_prop)<-c("sys","fea","ratio","yes_n","total_n")
 features_prop$ratio<-round(as.numeric(features_prop$ratio),4)
 
 as.numeric(which(apply(sysdata,1,function(x){sum(x[3:length(x)]=="yes")})==0))->index
@@ -476,8 +600,181 @@ res$block
 res$stack_plot
 View(res$prop_table)
 
-###add entropy and Gini-index value to estimate the variance of system involvement
-idx <- res$prop_table %>% group_by(gene) %>%
+
+###1207 revised heatmap (group by gene), color by proportion not bi-value
+library(tidyr)
+library(ggplot2)
+library(pheatmap)
+library(gtable)
+library(grid)
+
+build_prop_list <- function(metainfo, sysdata) {
+  genes <- unique(metainfo$gene)
+  do.call(rbind, lapply(genes, function(index_g) {
+    pats <- intersect(metainfo[metainfo$gene == index_g, "ID"], colnames(sysdata))
+    if (length(pats) == 0) {
+      return(data.frame(gene = index_g, Number = sysdata$Number,
+                        Number_ID = sysdata$Number_ID, k = 0, n = 0, prop = NA,
+                        stringsAsFactors = FALSE))
+    }
+    d <- sysdata[, c("Number", "Number_ID", pats), drop = FALSE]
+    vals <- as.matrix(d[, pats, drop = FALSE])
+    k <- rowSums(vals == "yes", na.rm = TRUE)
+    n <- rowSums(vals == "yes" | vals == "no", na.rm = TRUE)
+    data.frame(gene = index_g, Number = d$Number, Number_ID = d$Number_ID,
+               k = k, n = n, prop = ifelse(n > 0, k / n, NA),
+               stringsAsFactors = FALSE)
+  }))
+}
+
+plot_pheno_heatmap <- function(syslist, metainfo, sysdata, sys_order, ann_colors,
+                               color_present = "#BB0021", color_zero = "white",
+                               color_na = "grey85", border_color = "white",
+                               cellheight = 12, cellwidth = 12) {
+  gene_ord <- c("NOD2", "TNFAIP3",
+                "LPIN2", "NLRP3", "PSTPIP1", "MVK",
+                "ADA2", "ELF4",
+                "LACC1", "RAC2",
+                "TNFRSF1A", "XIAP",
+                "COPA", "SOCS1", "UNC93B1")
+  pw_order <- c("NFKB", "Inflammasome", "Uncategoried",
+                "Immune metabolism", "IECD", "interferon")
+  pw_pal <- c("NFKB" = "#B3D1E7", "Inflammasome" = "#6699CC",
+              "Uncategoried" = "#EBB1A4", "Immune metabolism" = "#847AB3",
+              "IECD" = "#FEC260", "interferon" = "#EC706E")
+  pw_map <- c("NFKB" = "NFKB", "Inflammasome" = "Inflammasome",
+              "Uncategoried" = "Uncategoried", "Immune metabolism" = "Immune metabolism",
+              "IECD" = "IECD", "Cell death" = "IECD",
+              "interferon" = "interferon", "Interferon" = "interferon",
+              "Interferon regulation" = "interferon")
+  mat <- syslist %>% select(gene, Number_ID, prop) %>%
+    pivot_wider(names_from = Number_ID, values_from = prop) %>%
+    tibble::column_to_rownames("gene") %>% as.matrix()
+  lab_mat <- syslist %>% mutate(lab = ifelse(n > 0 & k > 0, paste0(k, "/", n), "")) %>%
+    select(gene, Number_ID, lab) %>%
+    pivot_wider(names_from = Number_ID, values_from = lab) %>%
+    tibble::column_to_rownames("gene") %>% as.matrix()
+  row_anno <- metainfo %>% select(gene, inheritance, exp, pathway, mechanism) %>%
+    distinct(gene, .keep_all = TRUE) %>% tibble::column_to_rownames("gene")
+  col_anno <- sysdata[, c("Number_ID", "Number")] %>%
+    distinct(Number_ID, .keep_all = TRUE) %>% tibble::column_to_rownames("Number_ID")
+  row_anno$pathway <- factor(pw_map[as.character(row_anno$pathway)], levels = pw_order)
+  gene_ord <- intersect(gene_ord, intersect(rownames(row_anno), rownames(mat)))
+  row_anno <- row_anno[gene_ord, , drop = FALSE]
+  mat <- mat[gene_ord, , drop = FALSE]
+  lab_mat <- lab_mat[gene_ord, , drop = FALSE]
+  common_cols <- intersect(colnames(mat), rownames(col_anno))
+  mat <- mat[, common_cols, drop = FALSE]
+  lab_mat <- lab_mat[, common_cols, drop = FALSE]
+  col_anno <- col_anno[common_cols, , drop = FALSE]
+  keep <- colSums(mat > 0, na.rm = TRUE) > 0
+  mat <- mat[, keep, drop = FALSE]; lab_mat <- lab_mat[, keep, drop = FALSE]
+  col_anno <- col_anno[colnames(mat), , drop = FALSE]
+  gaps_row <- cumsum(table(row_anno$pathway)); gaps_row <- gaps_row[-length(gaps_row)]
+  col_anno$Number <- factor(col_anno$Number, levels = sys_order)
+  col_anno <- col_anno[order(col_anno$Number), , drop = FALSE]
+  mat <- mat[, rownames(col_anno), drop = FALSE]
+  lab_mat <- lab_mat[, rownames(col_anno), drop = FALSE]
+  gaps_col <- cumsum(table(col_anno$Number)[table(col_anno$Number) > 0])
+  gaps_col <- gaps_col[-length(gaps_col)]
+  ann_colors$pathway <- pw_pal[pw_order]
+  ann_colors$inheritance <- ann_colors$inheritance[
+    intersect(names(ann_colors$inheritance), levels(factor(row_anno$inheritance)))]
+  ann_colors$exp <- ann_colors$exp[
+    intersect(names(ann_colors$exp), levels(factor(row_anno$exp)))]
+  ann_colors$mechanism <- ann_colors$mechanism[
+    intersect(names(ann_colors$mechanism), levels(factor(row_anno$mechanism)))]
+  ann_colors$Number <- ann_colors$Number[
+    intersect(names(ann_colors$Number), sys_order)]
+  remove_anno_border <- function(p) {
+    lay <- p$gtable$layout
+    for (i in seq_len(nrow(lay))) {
+      if (grepl("annotation", lay$name[i])) {
+        g <- p$gtable$grobs[[i]]
+        if (inherits(g, "rect")) { g$gp$col <- NA; p$gtable$grobs[[i]] <- g }
+        if (!is.null(g$children)) {
+          for (k in seq_along(g$children)) {
+            if (inherits(g$children[[k]], "rect")) g$children[[k]]$gp$col <- NA
+          }
+        }
+      }
+    }
+    p
+  }
+  common <- list(color = colorRampPalette(c(color_zero, color_present))(100),
+                 annotation_row = row_anno, annotation_col = col_anno,
+                 annotation_colors = ann_colors, border_color = border_color,
+                 na_col = color_na, fontsize_row = 9, fontsize_col = 7,
+                 cellheight = cellheight, cellwidth = cellwidth, legend = TRUE,
+                 display_numbers = lab_mat, number_color = "black",
+                 fontsize_number = 6, legend_breaks = seq(0, 1, 0.25),
+                 legend_labels = c("0", "0.25", "0.5", "0.75", "1"))
+  p1 <- do.call(pheatmap, c(list(mat = mat, cluster_cols = TRUE, cluster_rows = FALSE,
+                                 gaps_row = gaps_row), common))
+  p2 <- do.call(pheatmap, c(list(mat = mat, cluster_cols = FALSE, cluster_rows = FALSE,
+                                 gaps_row = gaps_row, gaps_col = gaps_col), common))
+  p3 <- do.call(pheatmap, c(list(mat = mat, cluster_cols = FALSE, cluster_rows = TRUE,
+                                 gaps_col = gaps_col), common))
+  p1 <- remove_anno_border(p1); p2 <- remove_anno_border(p2); p3 <- remove_anno_border(p3)
+  prop_tab <- syslist %>% filter(n > 0) %>%
+    select(gene, Number, Number_ID, k, n, prop) %>%
+    arrange(factor(gene, levels = gene_ord), factor(Number, levels = sys_order))
+  stack_tab <- syslist %>% filter(n > 0) %>%
+    group_by(gene, Number) %>% summarise(n = sum(prop > 0), .groups = "drop") %>%
+    group_by(gene) %>% mutate(total = sum(n), prop = n / total) %>% ungroup()
+  stack_tab$Number <- factor(stack_tab$Number, levels = sys_order)
+  stack_tab <- stack_tab %>% arrange(gene, Number) %>%
+    group_by(gene) %>% mutate(rk = rank(-prop, ties.method = "first")) %>% ungroup()
+  stack_tab$gene <- factor(stack_tab$gene, levels = rev(gene_ord))
+  mk_stack <- function(show_y = FALSE, show_legend = FALSE) {
+    ggplot(stack_tab, aes(prop, gene, fill = Number)) +
+      geom_col(width = 0.9, colour = "white", linewidth = 0.3,
+               position = position_stack(reverse = TRUE)) +
+      geom_text(aes(label = ifelse(rk <= 3, sprintf("%.2f", prop * 100), "")),
+                position = position_stack(vjust = 0.5, reverse = TRUE),
+                size = 1.5, colour = "black") +
+      scale_fill_manual(values = ann_colors$Number, drop = FALSE) +
+      scale_x_continuous(expand = c(0, 0), labels = scales::percent) +
+      labs(x = "Proportion", y = NULL) +
+      theme_classic() +
+      theme(axis.text.y = if (show_y) element_text(size = 9, colour = "black") else element_blank(),
+            axis.ticks.y = element_blank(), axis.line.y = element_blank(),
+            axis.text.x = element_text(size = 7, colour = "black"),
+            axis.title.x = element_text(size = 8, colour = "black"),
+            legend.position = if (show_legend) "right" else "none",
+            plot.margin = margin(0, 0, 0, 0))
+  }
+  p_stack <- mk_stack(FALSE, FALSE)
+  p_stack_standalone <- mk_stack(TRUE, TRUE)
+  mat_pos <- p2$gtable$layout[grep("matrix", p2$gtable$layout$name)[1], ]
+  gt <- gtable_add_cols(p2$gtable, unit(3, "cm"), pos = mat_pos$r)
+  gt <- gtable_add_grob(gt, ggplotGrob(p_stack), t = mat_pos$t, b = mat_pos$b,
+                        l = mat_pos$r + 1, r = mat_pos$r + 1, name = "stack")
+  p2$gtable <- gt
+  list(cluster_col = p1, block = p2, combined = p2, cluster_row = p3,
+       stack_plot = p_stack_standalone, prop_tab = prop_tab, stack_tab = stack_tab)
+}
+
+syslist <- build_prop_list(metainfo, sysdata)
+res <- plot_pheno_heatmap(syslist, metainfo, sysdata, sys_order, ann_colors,
+                          color_present = "#BB0021", color_zero = "white",
+                          color_na = "grey85", border_color = "white",
+                          cellheight = 12, cellwidth = 12)
+res$combined
+
+res2 <- plot_pheno_heatmap(syslist, metainfo, sysdata, sys_order, ann_colors,
+                          color_present = "#BB0021", color_zero = "gray90",
+                          color_na = "grey45", border_color = "white",
+                          cellheight = 12, cellwidth = 12)
+res2$combined
+
+res2$stack_tab# 这个是右边堆叠图 就是数一数格子总数 例如NOD2 是18格 每个系统的比例 就是各个系统的格子数/18
+res2$prop_tab#这个是每个表型特征 按照基因分组得到的数据 就是和附图的对应 比如说ADA2有4个患者 3个有关节炎 那么各自就是3/4
+
+###热图之后的补充分析
+###1 add entropy and Gini-index value to estimate the variance of system involvement
+###(1) 计算每个基因中 各个系统受累的异质性 混乱程度  using this
+idx <- res2$stack_tab %>% group_by(gene) %>%
   mutate(p = prop / sum(prop), chk = sum(prop)) %>%
   summarise(k = 12, n_pos = sum(n), chk = first(chk),
             H   = -sum(ifelse(p > 0, p * log(p), 0)),
@@ -506,6 +803,182 @@ p4 <- plot_lolli(idx, "GSn", size = 3.5, color = "#F1BAAB", width = .6, xlab = "
 
 (p1 | p2) / (p3 | p4)
 
+###(2) 计算每个基因中 各个表型受累的异质性 混乱程度 最后决定只保留系统的 不然结果不一致 不好说了
+# idx_pheno <- res2$prop_tab %>% group_by(gene) %>%
+#   mutate(w = prop / sum(prop)) %>%
+#   summarise(k = n(), n_pos = sum(prop > 0),
+#             H  = -sum(ifelse(w > 0, w * log(w), 0)),
+#             Hn = H / log(k),
+#             GS = 1 - sum(w^2),
+#             GSn = GS / (1 - 1/k)) %>%
+#   arrange(desc(H))
+# 
+# p1 <- plot_lolli(idx_pheno, "H",  size = 3.5, color = "#6699CC", width = .6, xlab = "Phenotype Shannon entropy (H)")
+# p2 <- plot_lolli(idx_pheno, "Hn", size = 5.5, color = "#6699CC", width = .75, xlab = "Phenotype normalized entropy (Hn)", xmax = 1)
+# p3 <- plot_lolli(idx_pheno, "GS",  size = 3.5, color = "#EC706E", width = .6, xlab = "Phenotype Gini-Simpson (GS)")
+# p4 <- plot_lolli(idx_pheno, "GSn", size = 3.5, color = "#F1BAAB", width = .6, xlab = "Phenotype normalized Gini-Simpson (GSn)", xmax = 1)
+# (p1 | p2) / (p3 | p4)
+
+
+###(3)将第一步 按照数格子的方法的熵值 与后面使用热图的proptab计算的  分开看各个系统比例的均值与标准差气泡图拼在一起
+library(ggplot2)
+library(dplyr)
+library(patchwork)
+library(grid)
+
+plot_entropy_bubble <- function(sys_feat, idx,
+                                sys_lev = sys_order,
+                                gene_lev = NULL,
+                                fill_cols = c("#375093", "#E8EDF1", "#DF6C63"),
+                                size_max = 7, lolli_size = 5.5, lolli_width = .75,
+                                lolli_fill = "#6699CC", stem = "gray80",
+                                pt_edge = "grey25", pt_stroke = .3,
+                                widths = c(.38, 0.55),
+                                show_bubble_y = FALSE,
+                                x_size = 7, y_size = 9,
+                                size_name = "SD of positivity",
+                                fill_name = "Mean positivity",
+                                xlab = "Normalized entropy (Hn)", xmax = 1) {
+  
+  if (is.null(gene_lev)) {
+    gene_lev <- as.character(idx$gene)[order(idx$H)]
+    gene_lev <- c(gene_lev, setdiff(as.character(sys_feat$gene), gene_lev))
+  }
+  
+  p_lolli <- ggplot(idx, aes(x = Hn, y = factor(gene, levels = gene_lev))) +
+    geom_segment(aes(x = 0, xend = Hn, yend = gene),
+                 colour = stem, linewidth = lolli_width) +
+    geom_point(shape = 21, size = lolli_size, fill = lolli_fill,
+               colour = "black", stroke = .3) +
+    scale_x_continuous(expand = expansion(mult = c(0, .05)), limits = c(0, xmax)) +
+    labs(x = xlab, y = NULL) +
+    theme_classic() +
+    theme(axis.text.y = element_text(colour = "black", size = y_size),
+          axis.text.x = element_text(colour = "black", size = 7),
+          axis.title.x = element_text(colour = "black", size = 8),
+          axis.line = element_line(colour = "black"),
+          axis.ticks.y = element_blank())
+  
+  p_bub <- ggplot(sys_feat,
+                  aes(x = factor(Number, levels = sys_lev),
+                      y = factor(gene,  levels = gene_lev))) +
+    geom_point(aes(size = sd_prop, fill = mean_prop), shape = 21,
+               colour = pt_edge, stroke = pt_stroke) +
+    scale_size_area(max_size = size_max, name = size_name) +
+    scale_fill_gradientn(colours = fill_cols, limits = c(0, 1), name = fill_name) +
+    labs(x = NULL, y = NULL) +
+    theme_classic() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1,
+                                     colour = "black", size = x_size),
+          axis.text.y = if (show_bubble_y) element_text(colour = "black", size = y_size) else element_blank(),
+          axis.ticks.y = element_blank(),
+          axis.title = element_blank(),
+          panel.border = element_rect(colour = "black", fill = NA, linewidth = .4),
+          axis.line = element_blank(),
+          plot.margin = margin(5.5, 5.5, 5.5, 2, "pt"))
+  
+  p <- (p_lolli | p_bub) +
+    plot_layout(widths = widths, heights = 1, guides = "collect")
+  
+  p <- p & theme(legend.position = "top",
+                 legend.direction = "horizontal",
+                 legend.box = "horizontal",
+                 legend.title = element_text(size = 8),
+                 legend.text  = element_text(size = 7),
+                 legend.key.size = unit(.35, "cm"),
+                 legend.margin = margin(0, 0, 0, 0),
+                 legend.box.margin = margin(0, 0, 2, 0))
+  
+  list(plot = p, gene_lev = gene_lev)
+}
+
+res_eb <- plot_entropy_bubble(sys_feat, idx)
+res_eb$plot
+
+
+###2 add bar plot or bubble plot for pheatmap features, estimating the mean prop and sd value (using  prop_tab)
+library(ggplot2)
+library(dplyr)
+
+feat_stat <- res2$prop_tab %>%
+  dplyr::filter(!is.na(prop)) %>%
+  dplyr::group_by(Number_ID, Number) %>%
+  dplyr::summarise(n_gene    = dplyr::n(),
+                   mean_prop = mean(prop),
+                   sd_prop   = stats::sd(prop),
+                   min_prop  = min(prop),
+                   max_prop  = max(prop),
+                   n_min     = min(n), .groups = "drop")
+
+gt <- res2$combined$gtable
+gi <- match("col_names", gt$layout$name)
+g  <- gt$grobs[[gi]]
+feat_lev <- if (inherits(g, "text")) g$label else
+  unlist(lapply(g$children, function(z) z$label))
+feat_lev <- gsub("\n", "", as.character(feat_lev), fixed = TRUE)
+
+feat_stat <- feat_stat[as.character(feat_stat$Number_ID) %in% feat_lev, ]
+feat_stat$Number_ID <- factor(feat_stat$Number_ID, levels = feat_lev)
+feat_stat <- feat_stat[order(feat_stat$Number_ID), ]
+
+stopifnot(identical(as.character(feat_stat$Number_ID), feat_lev))
+#"#007ABA", "#F7F7F7", "#BB0021"
+#"#375093", "#E8EDF1", "#DF6C63""#6699CC"
+plot_feat_hetero <- function(dat, type = c("bubble", "bar"),
+                             min_gene = 3, size_max = 6, bar_width = .7,
+                             fill_cols = c("#847AB3", "#F7F7F7", "#EC706E"),
+                             pt_edge = "grey25", pt_stroke = .3,
+                             bar_edge = "grey25", bar_stroke = .3,
+                             x_size = 4, y_size = 8,
+                             size_name = "SD across genotypes",
+                             fill_name = "Mean positivity") {
+  
+  type <- match.arg(type)
+  tab <- dat %>%
+    dplyr::filter(!is.na(mean_prop), !is.na(sd_prop), n_gene >= min_gene)
+  tab <- tab[order(tab$Number_ID), ]
+  sd_max <- max(tab$sd_prop, na.rm = TRUE)
+  
+  if (type == "bubble") {
+    p <- ggplot(tab, aes(Number_ID, 0)) +
+      geom_point(aes(size = sd_prop, fill = mean_prop), shape = 21,
+                 colour = pt_edge, stroke = pt_stroke) +
+      scale_size_area(max_size = size_max, name = size_name) +
+      scale_y_continuous(limits = c(-1, 1), breaks = NULL) +
+      labs(x = NULL, y = NULL)
+  } else {
+    p <- ggplot(tab, aes(Number_ID, sd_prop)) +
+      geom_col(aes(fill = mean_prop), width = bar_width,
+               colour = bar_edge, linewidth = bar_stroke) +
+      scale_y_continuous(limits = c(0, sd_max * 1.08),
+                         expand = expansion(mult = c(0, .02))) +
+      labs(x = NULL, y = size_name)
+  }
+  
+  list(plot = p +
+         scale_fill_gradientn(colours = fill_cols, limits = c(0, 1),
+                              name = fill_name) +
+         theme_classic() +
+         theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = .5,
+                                          colour = "black", size = x_size),
+               axis.text.y  = element_text(colour = "black", size = y_size),
+               axis.title   = element_text(colour = "black", size = 8),
+               panel.border = element_rect(colour = "black", fill = NA,
+                                           linewidth = .4),
+               axis.line    = element_blank(),
+               panel.background  = element_blank(),
+               plot.background   = element_blank(),
+               legend.background = element_blank(),
+               legend.key        = element_blank(),
+               legend.box.background = element_blank()),
+       tab = tab)
+}
+
+res_bub <- plot_feat_hetero(feat_stat, type = "bubble")
+res_bar <- plot_feat_hetero(feat_stat, type = "bar")
+
+res_bub$plot
+res_bar$plot
 
 
 ######5 gene-phenotype heatmap,grouped by patients
@@ -686,282 +1159,215 @@ res_pat <- plot_pheno_heatmap_by_patient(
   gap_bigpts = 1.23)
 
 
-##add fisher test for system, grouped by sex group
-library(patchwork)
-
-tab_sex <- psdat %>%
-  select(pid, sex, all_of(setdiff(colnames(pt_sys), "pid"))) %>%
-  pivot_longer(-c(pid, sex), names_to = "system", values_to = "y") %>%
-  filter(!is.na(y), !is.na(sex)) %>%
-  mutate(system = factor(as.character(system), levels = sys_order),
-         sex = factor(sex, levels = c("Female", "Male")))
-
-sex_prop <- tab_sex %>% group_by(system, sex) %>%
-  summarise(n = n(), k = sum(y), prop = k / n, .groups = "drop")
-
-sex_tests <- tab_sex %>% group_by(system) %>% group_split() %>%
-  lapply(function(d) {
-    m <- table(d$sex, d$y)
-    if (nrow(m) < 2 || ncol(m) < 2) return(data.frame(system = as.character(d$system[1]), p = NA_real_))
-    data.frame(system = as.character(d$system[1]), p = fisher.test(m)$p.value)
-  }) %>% bind_rows() %>% mutate(fdr = p.adjust(p, "BH"))
-
-sex_long <- sex_prop %>%
-  left_join(sex_tests, by = "system") %>%
-  mutate(system = factor(as.character(system), levels = sys_order))
-
-sex_sum <- sex_long %>%
-  pivot_wider(names_from = sex, values_from = c(n, k, prop)) %>%
-  mutate(diff_pp = (prop_Male - prop_Female) * 100)
-
-wt <- wilcox.test(n_sys ~ sex, data = ph, exact = FALSE)
-p_wt <- ifelse(wt$p.value < 0.001, "P<0.001", sprintf("P=%.2f", wt$p.value))
-
-p_sex_dumb <- sex_long %>%
-  group_by(system) %>% mutate(P = p[1], FDR = fdr[1]) %>% ungroup() %>%
-  mutate(sig = !is.na(P) & P < .05) %>%
-  ggplot(aes(prop * 100, system)) +
-  geom_line(aes(group = system), colour = "grey70", linewidth = .85) +
-  geom_point(aes(fill = sex), shape = 21, size = 4.2, colour = "grey25", stroke = .3) +
-  geom_text(aes(x = -6, label = ifelse(is.na(P), "", sprintf("P=%.2f%s", P, ifelse(FDR < .05, " *", ""))),
-                colour = sig), hjust = 1, size = 2, show.legend = FALSE) +
-  scale_colour_manual(values = c(`TRUE` = "#BB0021", `FALSE` = "black"), guide = "none") +
-  scale_fill_manual(values = c("Male" = "#6699CC", "Female" = "#86C7B4"), name = NULL) +
-  scale_x_continuous(limits = c(-40, 100), breaks = seq(0, 100, 20), expand = c(0, 0)) +
-  theme_classic() +
-  theme(axis.text = element_text(colour = "black"), axis.text.y = element_text(size = 7),
-        axis.line = element_line(colour = "black"), legend.position = "top",
-        plot.margin = margin(6, 6, 6, 6)) +
-  labs(x = "Proportion involved (%)", y = NULL)
-
-p_box_inset <- ph %>% filter(!is.na(sex)) %>%
-  ggplot(aes(sex, n_sys)) +
-  geom_boxplot(aes(fill = sex), width = .55, outlier.shape = NA, colour = "grey25", linewidth = .3) +
-  scale_fill_manual(values = c("Male" = "#6699CC", "Female" = "#86C7B4"), guide = "none") +
-  scale_y_continuous(expand = expansion(mult = c(.05, .18))) +
-  annotate("text", x = 1.5, y = Inf, vjust = 1.4, size = 2, label = p_wt) +
-  theme_classic(base_size = 6) +
-  theme(axis.text = element_text(colour = "black", size = 5),
-        axis.title = element_text(size = 6),
-        axis.line = element_line(colour = "black", linewidth = .3),
-        plot.background = element_rect(fill = "white", colour = "grey60", linewidth = .3),
-        plot.margin = margin(3, 5, 3, 3)) +
-  labs(x = NULL, y = "No. systems")
-
-p_comb <- p_sex_dumb + inset_element(p_box_inset, left = .60, bottom = .62, right = .995, top = .975)
-
-print(as.data.frame(sex_sum %>% select(system, n_Female, k_Female, prop_Female,
-                                       n_Male, k_Male, prop_Male, diff_pp, p, fdr)), digits = 3)
-wt
-p_comb
 
 
 ###adding analysis
 ##(1) add fisher test for system and gene groups
-# library(furrr)
-# library(dplyr)
-# mat <- res_pat$mat
-# sys_of <- setNames(as.character(res_pat$feature_order$system), rownames(res_pat$feature_order))
-# 
-# pt_sys <- sapply(split(colnames(mat), sys_of[colnames(mat)]), function(f) {
-#   m <- mat[, f, drop = FALSE]
-#   ifelse(rowSums(!is.na(m)) > 0, as.integer(rowSums(m == 1, na.rm = TRUE) > 0), NA_integer_)
-# })
-# 
-# meta_p <- data.frame(pid  = sub("_.*$", "", rownames(mat)),
-#                      gene = ifelse(grepl("_", rownames(mat)), sub("^.*_", "", rownames(mat)), NA_character_),
-#                      stringsAsFactors = FALSE) %>%
-#   left_join(metainfo %>% transmute(pid = as.character(ID), pathway), by = "pid")
-# 
-# fisher_tab <- function(group, rest, level, label) {
-#   do.call(rbind, lapply(colnames(pt_sys), function(s) {
-#     y  <- pt_sys[, s]
-#     a  <- sum(y == 1 & group, na.rm = TRUE); b <- sum(y == 0 & group, na.rm = TRUE)
-#     cc <- sum(y == 1 & rest,  na.rm = TRUE); d <- sum(y == 0 & rest,  na.rm = TRUE)
-#     if (a + b < 2 || cc + d < 2 || a + cc == 0 || b + d == 0) return(NULL)
-#     p <- fisher.test(matrix(c(a, b, cc, d), 2, byrow = TRUE))$p.value
-#     data.frame(level = level, group = label, system = s, a = a, b = b, c = cc, d = d,
-#                n_grp = a + b, n_rest = cc + d, grp_rate = a/(a + b), rest_rate = cc/(cc + d),
-#                or = (a + .5)*(d + .5)/((b + .5)*(cc + .5)), p = p)
-#   }))
-# }
-# 
-# gene_f <- meta_p %>% filter(!is.na(gene)) %>% distinct(gene) %>% pull(gene) %>%
-#   map_dfr(~ fisher_tab(meta_p$gene %in% .x, !(meta_p$gene %in% .x), "gene", .x))
-# 
-# pw_f <- meta_p %>% filter(!is.na(pathway)) %>% distinct(pathway) %>% pull(pathway) %>%
-#   map_dfr(~ fisher_tab(meta_p$pathway %in% .x, !(meta_p$pathway %in% .x), "pathway", .x))
-# 
-# gene_pw_f <- meta_p %>% filter(!is.na(gene), !is.na(pathway)) %>% distinct(gene, pathway) %>%
-#   pmap_dfr(function(gene, pathway) {
-#     inpw <- meta_p$pathway == pathway & !is.na(meta_p$pathway)
-#     fisher_tab(meta_p$gene == gene, inpw & meta_p$gene != gene, "gene_within_pathway", gene)
-#   })
-# 
-# assoc <- bind_rows(gene_f, pw_f, gene_pw_f) %>%
-#   group_by(level) %>% mutate(p_adj = p.adjust(p, "BH")) %>% ungroup() %>%
-#   mutate(system = factor(system, levels = sys_order),
-#          shrunk_or = pmax(pmin(log2(or), 5), -5)) %>%
-#   arrange(level, p)
-# 
-# plot_assoc <- function(df, title = NULL) {
-#   ord <- df %>% group_by(group) %>% summarise(m = min(p), .groups = "drop") %>% arrange(desc(m)) %>% pull(group)
-#   df %>% mutate(group = factor(group, levels = ord)) %>%
-#     ggplot(aes(system, group)) +
-#     geom_point(aes(size = -log10(p), fill = shrunk_or), shape = 21, colour = "grey30", stroke = .3) +
-#     geom_text(data = subset(df, p_adj < .05), aes(label = "*"), vjust = -1.15, size = 2.8) +
-#     scale_fill_gradient2(low = "#375093", mid = "white", high = "#DF6C63", midpoint = 0, name = "log2(OR)") +
-#     scale_size_continuous(range = c(1, 7), name = "-log10(P)") +
-#     scale_x_discrete(expand = expansion(add = .06)) +
-#     theme_classic() +
-#     theme(axis.text.x = element_text(angle = 45, hjust = 1, colour = "black"),
-#           axis.text.y = element_text(colour = "black"),
-#           axis.line = element_line(colour = "black"),
-#           legend.position = "right") +
-#     labs(x = NULL, y = NULL, title = title)
-# }
-# 
-# plot_assoc(filter(assoc, level == "pathway"), "Pathway level")
-# plot_assoc(filter(assoc, level == "gene"), "Gene level")
-# plot_assoc(filter(assoc, level == "gene_within_pathway"), "Gene within pathway")
-# 
-# assoc %>% arrange(p) %>% head(20)
+library(furrr)
+library(dplyr)
+mat <- res_pat$mat
+sys_of <- setNames(as.character(res_pat$feature_order$system), rownames(res_pat$feature_order))
+
+pt_sys <- sapply(split(colnames(mat), sys_of[colnames(mat)]), function(f) {
+  m <- mat[, f, drop = FALSE]
+  ifelse(rowSums(!is.na(m)) > 0, as.integer(rowSums(m == 1, na.rm = TRUE) > 0), NA_integer_)
+})
+
+meta_p <- data.frame(pid  = sub("_.*$", "", rownames(mat)),
+                     gene = ifelse(grepl("_", rownames(mat)), sub("^.*_", "", rownames(mat)), NA_character_),
+                     stringsAsFactors = FALSE) %>%
+  left_join(metainfo %>% transmute(pid = as.character(ID), pathway), by = "pid")
+
+fisher_tab <- function(group, rest, level, label) {
+  do.call(rbind, lapply(colnames(pt_sys), function(s) {
+    y  <- pt_sys[, s]
+    a  <- sum(y == 1 & group, na.rm = TRUE); b <- sum(y == 0 & group, na.rm = TRUE)
+    cc <- sum(y == 1 & rest,  na.rm = TRUE); d <- sum(y == 0 & rest,  na.rm = TRUE)
+    if (a + b < 2 || cc + d < 2 || a + cc == 0 || b + d == 0) return(NULL)
+    p <- fisher.test(matrix(c(a, b, cc, d), 2, byrow = TRUE))$p.value
+    data.frame(level = level, group = label, system = s, a = a, b = b, c = cc, d = d,
+               n_grp = a + b, n_rest = cc + d, grp_rate = a/(a + b), rest_rate = cc/(cc + d),
+               or = (a + .5)*(d + .5)/((b + .5)*(cc + .5)), p = p)
+  }))
+}
+
+gene_f <- meta_p %>% filter(!is.na(gene)) %>% distinct(gene) %>% pull(gene) %>%
+  map_dfr(~ fisher_tab(meta_p$gene %in% .x, !(meta_p$gene %in% .x), "gene", .x))
+
+pw_f <- meta_p %>% filter(!is.na(pathway)) %>% distinct(pathway) %>% pull(pathway) %>%
+  map_dfr(~ fisher_tab(meta_p$pathway %in% .x, !(meta_p$pathway %in% .x), "pathway", .x))
+
+gene_pw_f <- meta_p %>% filter(!is.na(gene), !is.na(pathway)) %>% distinct(gene, pathway) %>%
+  pmap_dfr(function(gene, pathway) {
+    inpw <- meta_p$pathway == pathway & !is.na(meta_p$pathway)
+    fisher_tab(meta_p$gene == gene, inpw & meta_p$gene != gene, "gene_within_pathway", gene)
+  })
+
+assoc <- bind_rows(gene_f, pw_f, gene_pw_f) %>%
+  group_by(level) %>% mutate(p_adj = p.adjust(p, "BH")) %>% ungroup() %>%
+  mutate(system = factor(system, levels = sys_order),
+         shrunk_or = pmax(pmin(log2(or), 5), -5)) %>%
+  arrange(level, p)
+
+plot_assoc <- function(df, title = NULL) {
+  ord <- df %>% group_by(group) %>% summarise(m = min(p), .groups = "drop") %>% arrange(desc(m)) %>% pull(group)
+  df %>% mutate(group = factor(group, levels = ord)) %>%
+    ggplot(aes(system, group)) +
+    geom_point(aes(size = -log10(p), fill = shrunk_or), shape = 21, colour = "grey30", stroke = .3) +
+    geom_text(data = subset(df, p_adj < .05), aes(label = "*"), vjust = -1.15, size = 2.8) +
+    scale_fill_gradient2(low = "#375093", mid = "white", high = "#DF6C63", midpoint = 0, name = "log2(OR)") +
+    scale_size_continuous(range = c(1, 7), name = "-log10(P)") +
+    scale_x_discrete(expand = expansion(add = .06)) +
+    theme_classic() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1, colour = "black"),
+          axis.text.y = element_text(colour = "black"),
+          axis.line = element_line(colour = "black"),
+          legend.position = "right") +
+    labs(x = NULL, y = NULL, title = title)
+}
+
+plot_assoc(filter(assoc, level == "pathway"), "Pathway level")
+plot_assoc(filter(assoc, level == "gene"), "Gene level")
+plot_assoc(filter(assoc, level == "gene_within_pathway"), "Gene within pathway")
+
+assoc %>% arrange(p) %>% head(20)
 
 ##(2) the trend between systems and age (onset or delay)
 ##### 1 age variables
-# clin <- read.xlsx("E:/Cohort PPT/JIA/code/Clinical data.xlsx", colNames = TRUE)
-# clin$Number_ID <- trimws(clin$Number_ID)
-# pc <- grep("^P\\d+$", colnames(clin), value = TRUE)
-# pc <- pc[order(as.integer(sub("^P", "", pc)))]
-# 
-# lab_onset <- grep("^Age of onset", unique(clin$Number_ID), value = TRUE)[1]
-# lab_dx    <- grep("^Age of diagn", unique(clin$Number_ID), value = TRUE)[1]
-# 
-# grow <- function(lab) {
-#   i <- match(trimws(lab), clin$Number_ID)
-#   if (is.na(i)) return(rep(NA_character_, length(pc)))
-#   as.character(unlist(clin[i, pc]))
-# }
-# tonum <- function(v) suppressWarnings(as.numeric(gsub("[^0-9.]", "", v)))
-# 
-# clinp <- data.frame(pid = pc,
-#                     sex = ifelse(grepl("^m", grow("Sex"), ignore.case = TRUE), "Male",
-#                                  ifelse(grepl("^f", grow("Sex"), ignore.case = TRUE), "Female", NA)),
-#                     onset = tonum(grow(lab_onset)),
-#                     dx    = tonum(grow(lab_dx)))
-# 
+clin <- read.xlsx("E:/Cohort PPT/JIA/code/Clinical data.xlsx", colNames = TRUE)
+clin$Number_ID <- trimws(clin$Number_ID)
+pc <- grep("^P\\d+$", colnames(clin), value = TRUE)
+pc <- pc[order(as.integer(sub("^P", "", pc)))]
+
+lab_onset <- grep("^Age of onset", unique(clin$Number_ID), value = TRUE)[1]
+lab_dx    <- grep("^Age of diagn", unique(clin$Number_ID), value = TRUE)[1]
+
+grow <- function(lab) {
+  i <- match(trimws(lab), clin$Number_ID)
+  if (is.na(i)) return(rep(NA_character_, length(pc)))
+  as.character(unlist(clin[i, pc]))
+}
+tonum <- function(v) suppressWarnings(as.numeric(gsub("[^0-9.]", "", v)))
+
+clinp <- data.frame(pid = pc,
+                    sex = ifelse(grepl("^m", grow("Sex"), ignore.case = TRUE), "Male",
+                                 ifelse(grepl("^f", grow("Sex"), ignore.case = TRUE), "Female", NA)),
+                    onset = tonum(grow(lab_onset)),
+                    dx    = tonum(grow(lab_dx)))
+
 # ##### 2 patient burden
-# ph <- data.frame(pid    = sub("_.*$", "", rownames(pt_sys)),
-#                  n_sys  = rowSums(pt_sys == 1, na.rm = TRUE),
-#                  n_eval = rowSums(!is.na(pt_sys))) %>%
-#   left_join(clinp, by = "pid") %>%
-#   mutate(delay = pmax(dx - onset, 0)) %>%
-#   left_join(meta_p, by = "pid")
-# 
-# ph %>% summarise(n = n(), n_eval6 = sum(n_eval >= 6, na.rm = TRUE),
-#                  has_delay = sum(!is.na(delay)), has_onset = sum(!is.na(onset)),
-#                  has_sex = sum(!is.na(sex)))
-# 
+ph <- data.frame(pid    = sub("_.*$", "", rownames(pt_sys)),
+                 n_sys  = rowSums(pt_sys == 1, na.rm = TRUE),
+                 n_eval = rowSums(!is.na(pt_sys))) %>%
+  left_join(clinp, by = "pid") %>%
+  mutate(delay = pmax(dx - onset, 0)) %>%
+  left_join(meta_p, by = "pid")
+
+ph %>% summarise(n = n(), n_eval6 = sum(n_eval >= 6, na.rm = TRUE),
+                 has_delay = sum(!is.na(delay)), has_onset = sum(!is.na(onset)),
+                 has_sex = sum(!is.na(sex)))
+
 # ##### 3 delay bins
-# ph2 <- ph %>% filter(n_eval >= 6, !is.na(delay), !is.na(sex)) %>%
-#   mutate(bin = cut(delay, c(0, .25, 1, 3, 5, Inf), right = FALSE, include.lowest = TRUE,
-#                    labels = c("<=0.25y", "0.25-1y", "1-3y", "3-5y", ">=5y"))) %>%
-#   filter(!is.na(bin))
-# 
-# ph2 %>% group_by(bin) %>% summarise(n = n(), med = median(n_sys),
-#                                     q1 = quantile(n_sys, .25), q3 = quantile(n_sys, .75), .groups = "drop")
-# 
-# kruskal.test(n_sys ~ bin, data = ph2)
-# cor.test(as.integer(ph2$bin), ph2$n_sys, method = "spearman", exact = FALSE)
-# cor.test(ph$delay, ph$n_sys, method = "spearman", exact = FALSE)
-# cor.test(ph$onset, ph$n_sys, method = "spearman", exact = FALSE)
-# summary(lm(n_sys ~ onset + sex + n_eval, data = ph))
-# 
+ph2 <- ph %>% filter(n_eval >= 6, !is.na(delay), !is.na(sex)) %>%
+  mutate(bin = cut(delay, c(0, .25, 1, 3, 5, Inf), right = FALSE, include.lowest = TRUE,
+                   labels = c("<=0.25y", "0.25-1y", "1-3y", "3-5y", ">=5y"))) %>%
+  filter(!is.na(bin))
+
+ph2 %>% group_by(bin) %>% summarise(n = n(), med = median(n_sys),
+                                    q1 = quantile(n_sys, .25), q3 = quantile(n_sys, .75), .groups = "drop")
+
+kruskal.test(n_sys ~ bin, data = ph2)
+cor.test(as.integer(ph2$bin), ph2$n_sys, method = "spearman", exact = FALSE)
+cor.test(ph$delay, ph$n_sys, method = "spearman", exact = FALSE)
+cor.test(ph$onset, ph$n_sys, method = "spearman", exact = FALSE)
+summary(lm(n_sys ~ onset + sex + n_eval, data = ph))
+
 # ##### 4 plots
-# delay_pal <- c("<=0.25y" = "#F7F7F7", "0.25-1y" = "#FFEFC1", "1-3y" = "#FEC260",
-#                "3-5y" = "#F1BAAB", ">=5y" = "#EC706E")
-# 
-# p_delay <- ggplot(ph2, aes(bin, n_sys)) +
-#   geom_boxplot(aes(fill = bin), width = .6, outlier.shape = NA, colour = "grey25", linewidth = .4) +
-#   geom_jitter(width = .12, size = 1.2, colour = "grey20", alpha = .6) +
-#   scale_fill_manual(values = delay_pal, guide = "none") +
-#   scale_y_continuous(expand = expansion(mult = c(.02, .06))) +
-#   theme_classic() +
-#   theme(axis.text = element_text(colour = "black"), axis.text.x = element_text(angle = 45, hjust = 1),
-#         axis.line = element_line(colour = "black")) +
-#   labs(x = "Diagnostic delay", y = "Number of involved systems")
-# 
-# p_onset <- ggplot(ph, aes(onset, n_sys)) +
-#   geom_point(aes(colour = sex), size = 1.6, alpha = .8) +
-#   geom_smooth(method = "lm", formula = y ~ x, se = TRUE, colour = "#DF5734", fill = "#F1BAAB", alpha = .35) +
-#   scale_colour_manual(values = c("Male" = "#6699CC", "Female" = "#86C7B4"), name = NULL) +
-#   scale_x_continuous(expand = expansion(mult = c(.02, .02))) +
-#   scale_y_continuous(expand = expansion(mult = c(.02, .06))) +
-#   theme_classic() +
-#   theme(axis.text = element_text(colour = "black"), axis.line = element_line(colour = "black")) +
-#   labs(x = "Age of onset (year)", y = "Number of involved systems")
-# 
-# p_delay
-# p_onset
-# 
+delay_pal <- c("<=0.25y" = "#F7F7F7", "0.25-1y" = "#FFEFC1", "1-3y" = "#FEC260",
+               "3-5y" = "#F1BAAB", ">=5y" = "#EC706E")
+
+p_delay <- ggplot(ph2, aes(bin, n_sys)) +
+  geom_boxplot(aes(fill = bin), width = .6, outlier.shape = NA, colour = "grey25", linewidth = .4) +
+  geom_jitter(width = .12, size = 1.2, colour = "grey20", alpha = .6) +
+  scale_fill_manual(values = delay_pal, guide = "none") +
+  scale_y_continuous(expand = expansion(mult = c(.02, .06))) +
+  theme_classic() +
+  theme(axis.text = element_text(colour = "black"), axis.text.x = element_text(angle = 45, hjust = 1),
+        axis.line = element_line(colour = "black")) +
+  labs(x = "Diagnostic delay", y = "Number of involved systems")
+
+p_onset <- ggplot(ph, aes(onset, n_sys)) +
+  geom_point(aes(colour = sex), size = 1.6, alpha = .8) +
+  geom_smooth(method = "lm", formula = y ~ x, se = TRUE, colour = "#DF5734", fill = "#F1BAAB", alpha = .35) +
+  scale_colour_manual(values = c("Male" = "#6699CC", "Female" = "#86C7B4"), name = NULL) +
+  scale_x_continuous(expand = expansion(mult = c(.02, .02))) +
+  scale_y_continuous(expand = expansion(mult = c(.02, .06))) +
+  theme_classic() +
+  theme(axis.text = element_text(colour = "black"), axis.line = element_line(colour = "black")) +
+  labs(x = "Age of onset (year)", y = "Number of involved systems")
+
+p_delay
+p_onset
+
+
 # ##(3) spearman corrlation scatter
 # ##### 5 per-system spearman
-# psdat <- as.data.frame(pt_sys) %>%
-#   mutate(pid = sub("_.*$", "", rownames(pt_sys))) %>%
-#   left_join(ph[, c("pid", "delay", "onset", "dx", "sex", "n_eval")], by = "pid")
-# 
-# fit_sys_sp <- function(dat, xvar) {
-#   do.call(rbind, lapply(setdiff(colnames(pt_sys), "pid"), function(s) {
-#     y <- dat[[s]]; x <- dat[[xvar]]
-#     ok <- !is.na(y) & !is.na(x)
-#     base <- data.frame(exposure = xvar, system = s, n = sum(ok), events = sum(y[ok] == 1))
-#     if (sum(ok) < 5 || length(unique(y[ok])) < 2) return(cbind(base, rho = NA_real_, p = NA_real_))
-#     ct <- suppressWarnings(cor.test(x[ok], y[ok], method = "spearman", exact = FALSE))
-#     cbind(base, rho = unname(ct$estimate), p = ct$p.value)
-#   }))
-# }
-# 
-# res_sp <- lapply(c("delay", "onset", "dx"), function(v) fit_sys_sp(psdat, v)) %>%
-#   bind_rows() %>% group_by(exposure) %>% mutate(fdr = p.adjust(p, "BH")) %>% ungroup() %>%
-#   mutate(system = factor(system, levels = sys_order))
-# 
-# plot_sys_sp <- function(dat, xvar, res, xlab_txt = xvar) {
-#   long <- dat %>% select(pid, all_of(xvar), all_of(setdiff(colnames(pt_sys), "pid"))) %>%
-#     pivot_longer(-c(pid, all_of(xvar)), names_to = "system", values_to = "y") %>%
-#     filter(!is.na(y), !is.na(.data[[xvar]])) %>%
-#     mutate(system = factor(system, levels = sys_order))
-#   
-#   lab <- res %>% filter(exposure == xvar) %>%
-#     mutate(system = factor(system, levels = sys_order),
-#            lab = ifelse(is.na(p), "n too few",
-#                         sprintf("rho=%.2f\nP=%.3f%s", rho, p, ifelse(fdr < .05, " *", ""))),
-#            col = ifelse(!is.na(p) & p < .05, "#BB0021", "black"))
-#   
-#   ggplot(long, aes(.data[[xvar]], y)) +
-#     geom_jitter(height = .05, width = 0, size = .7, alpha = .45, colour = "grey35") +
-#     geom_smooth(method = "loess", span = .9, se = TRUE, formula = y ~ x,
-#                 colour = "#DF5734", fill = "#F1BAAB", alpha = .3, linewidth = .7) +
-#     geom_text(data = lab, aes(x = -Inf, y = 1.16, label = lab, colour = col),
-#               hjust = -0.05, vjust = 1, size = 1.9, lineheight = .9, inherit.aes = FALSE) +
-#     scale_colour_identity() +
-#     facet_wrap(~system, ncol = 4) +
-#     scale_y_continuous(breaks = c(0, 1), limits = c(-.15, 1.2), expand = c(0, 0)) +
-#     theme_classic() +
-#     theme(axis.text = element_text(colour = "black", size = 6),
-#           axis.text.x = element_text(angle = 45, hjust = 1),
-#           strip.text = element_text(size = 6), strip.background = element_blank(),
-#           axis.line = element_line(colour = "black"), legend.position = "none") +
-#     labs(x = xlab_txt, y = "System involved (0/1)")
-# }
-# 
-# res_sp %>% filter(!is.na(p), p < 0.1) %>% print(width = Inf)
-# res_sp %>% group_by(exposure) %>% summarise(tests = sum(!is.na(p)),
-#                                             p05 = sum(p < .05, na.rm = TRUE),
-#                                             fdr05 = sum(fdr < .05, na.rm = TRUE))
-# 
-# plot_sys_sp(psdat, "delay", res_sp, "Diagnostic delay")
-# plot_sys_sp(psdat, "onset", res_sp, "Age of onset")
-# plot_sys_sp(psdat, "dx",    res_sp, "Age of diagnosis")
+psdat <- as.data.frame(pt_sys) %>%
+  mutate(pid = sub("_.*$", "", rownames(pt_sys))) %>%
+  left_join(ph[, c("pid", "delay", "onset", "dx", "sex", "n_eval")], by = "pid")
+
+fit_sys_sp <- function(dat, xvar) {
+  do.call(rbind, lapply(setdiff(colnames(pt_sys), "pid"), function(s) {
+    y <- dat[[s]]; x <- dat[[xvar]]
+    ok <- !is.na(y) & !is.na(x)
+    base <- data.frame(exposure = xvar, system = s, n = sum(ok), events = sum(y[ok] == 1))
+    if (sum(ok) < 5 || length(unique(y[ok])) < 2) return(cbind(base, rho = NA_real_, p = NA_real_))
+    ct <- suppressWarnings(cor.test(x[ok], y[ok], method = "spearman", exact = FALSE))
+    cbind(base, rho = unname(ct$estimate), p = ct$p.value)
+  }))
+}
+
+res_sp <- lapply(c("delay", "onset", "dx"), function(v) fit_sys_sp(psdat, v)) %>%
+  bind_rows() %>% group_by(exposure) %>% mutate(fdr = p.adjust(p, "BH")) %>% ungroup() %>%
+  mutate(system = factor(system, levels = sys_order))
+
+plot_sys_sp <- function(dat, xvar, res, xlab_txt = xvar) {
+  long <- dat %>% select(pid, all_of(xvar), all_of(setdiff(colnames(pt_sys), "pid"))) %>%
+    pivot_longer(-c(pid, all_of(xvar)), names_to = "system", values_to = "y") %>%
+    filter(!is.na(y), !is.na(.data[[xvar]])) %>%
+    mutate(system = factor(system, levels = sys_order))
+
+  lab <- res %>% filter(exposure == xvar) %>%
+    mutate(system = factor(system, levels = sys_order),
+           lab = ifelse(is.na(p), "n too few",
+                        sprintf("rho=%.2f\nP=%.3f%s", rho, p, ifelse(fdr < .05, " *", ""))),
+           col = ifelse(!is.na(p) & p < .05, "#BB0021", "black"))
+
+  ggplot(long, aes(.data[[xvar]], y)) +
+    geom_jitter(height = .05, width = 0, size = .7, alpha = .45, colour = "grey35") +
+    geom_smooth(method = "loess", span = .9, se = TRUE, formula = y ~ x,
+                colour = "#DF5734", fill = "#F1BAAB", alpha = .3, linewidth = .7) +
+    geom_text(data = lab, aes(x = -Inf, y = 1.16, label = lab, colour = col),
+              hjust = -0.05, vjust = 1, size = 1.9, lineheight = .9, inherit.aes = FALSE) +
+    scale_colour_identity() +
+    facet_wrap(~system, ncol = 4) +
+    scale_y_continuous(breaks = c(0, 1), limits = c(-.15, 1.2), expand = c(0, 0)) +
+    theme_classic() +
+    theme(axis.text = element_text(colour = "black", size = 6),
+          axis.text.x = element_text(angle = 45, hjust = 1),
+          strip.text = element_text(size = 6), strip.background = element_blank(),
+          axis.line = element_line(colour = "black"), legend.position = "none") +
+    labs(x = xlab_txt, y = "System involved (0/1)")
+}
+
+res_sp %>% filter(!is.na(p), p < 0.1) %>% print(width = Inf)
+res_sp %>% group_by(exposure) %>% summarise(tests = sum(!is.na(p)),
+                                            p05 = sum(p < .05, na.rm = TRUE),
+                                            fdr05 = sum(fdr < .05, na.rm = TRUE))
+
+plot_sys_sp(psdat, "delay", res_sp, "Diagnostic delay")
+plot_sys_sp(psdat, "onset", res_sp, "Age of onset")
+plot_sys_sp(psdat, "dx",    res_sp, "Age of diagnosis")
 
 
 ######6 system proportion and sex group/mechanism groups
