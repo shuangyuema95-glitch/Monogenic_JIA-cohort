@@ -1681,8 +1681,9 @@ plot_patient_heatmap <- function(stage = "Max response",
     mutate(o = match(class, class_order)) %>% arrange(o, drug) %>% distinct(drug) %>% pull(drug)
   
   pat_lv <- meta %>%
-    mutate(gene = factor(gene, levels = intersect(gene_order, unique(gene)))) %>%
-    arrange(gene, Number) %>% pull(Number)
+    mutate(gene = factor(gene, levels = intersect(gene_order, unique(gene))),
+           num_id = suppressWarnings(as.numeric(gsub("\\D", "", Number)))) %>%
+    arrange(gene, num_id, Number) %>% pull(Number)
   
   gene_pw <- meta %>% distinct(gene, pathway)
   gene_pal <- setNames(pathway_col[gene_pw$pathway], gene_pw$gene)
@@ -1750,7 +1751,7 @@ plot_patient_heatmap <- function(stage = "Max response",
 }
 
 res_split <- plot_patient_heatmap("Max response",
-                                  cellwidth = 11,cellheight = 13)
+                                  cellwidth = 11, cellheight = 13)
 res_split$targeted$plot
 res_split$conv$plot
 res_split$targeted$mat
