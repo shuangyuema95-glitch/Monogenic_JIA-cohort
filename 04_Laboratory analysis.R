@@ -799,3 +799,296 @@ fisher_res %>% filter(p < 0.05)
 # res$plots$P5|res$plots$P21
 
 
+######4 Line plot showing the drug use and labo changes at four stages for some patients
+
+#####(1) check labo test at four stages, confirm the completeness
+library(openxlsx); library(dplyr)
+lab_path <- "E:/Cohort PPT/JIA/code/Labo.xlsx"
+stage_levels <- c("Before genetic diagnosis", "Maximum disease activity",
+                  "Max response", "Last follow-up")
+indicators <- c("CRP", "ESR", "SAA", "IL-6", "TNF-α", "IL-1β",
+                "Total bilirubin", "Fibrinogen", "LDH")
+min_support <- 3
+
+read_labo <- function(path) {
+  raw <- read.xlsx(path, colNames = FALSE)
+  nm <- trimws(sub("\\(.*", "", as.character(unlist(raw[2, ]))))
+  nm[nm == "Serum amyloid A"] <- "SAA"
+  colnames(raw) <- nm
+  raw <- raw[-(1:2), ]
+  colnames(raw)[1:3] <- c("Number", "Name", "Stage")
+  raw %>% mutate(Number = trimws(as.character(Number)), Stage = trimws(as.character(Stage)))
+}
+
+num_code <- function(x) {
+  x <- trimws(as.character(x))
+  x[is.na(x) | x == "" | tolower(x) %in% c("not available", "na", "n/a", "unknown", "none")] <- NA
+  suppressWarnings(as.numeric(x))
+}
+
+labo <- read_labo(lab_path)
+have <- intersect(indicators, colnames(labo))
+if (length(have) < length(indicators))
+  message("not found: ", paste(setdiff(indicators, colnames(labo)), collapse = ", "))
+for (v in have) labo[[v]] <- num_code(labo[[v]])
+
+labo <- labo %>% filter(Stage %in% stage_levels)
+
+comp_mat <- labo %>%
+  group_by(Number) %>%
+  summarise(n_stage = n(),
+            across(all_of(have), ~ sum(!is.na(.x)) == 4), .groups = "drop")
+
+comp_sets <- setNames(
+  lapply(have, function(ind) comp_mat$Number[comp_mat[[ind]] & comp_mat$n_stage == 4]),
+  have)
+
+per_ind <- tibble(
+  Indicator = have,
+  n_patients = vapply(comp_sets, length, integer(1)),
+  patients = vapply(comp_sets, function(z) paste(sort(z), collapse = ", "), character(1)))
+per_ind <- per_ind[order(-per_ind$n_patients), ]
+print(per_ind, n = Inf)
+
+pareto <- list()
+for (k in length(have):1) {
+  cmb <- combn(have, k, simplify = FALSE)
+  best_n <- -1; best <- list()
+  for (cc in cmb) {
+    inter <- Reduce(intersect, comp_sets[cc])
+    if (length(inter) > best_n) { best_n <- length(inter); best <- list(cc) }
+    else if (length(inter) == best_n && best_n > 0) best[[length(best) + 1]] <- cc
+  }
+  if (best_n >= min_support) {
+    pareto[[length(pareto) + 1]] <- tibble(
+      n_indicators = k,
+      n_patients = best_n,
+      indicators = vapply(best, paste, collapse = ", ", FUN.VALUE = character(1)),
+      patients = vapply(best, function(z) paste(sort(Reduce(intersect, comp_sets[z])),
+                                                collapse = ", "), FUN.VALUE = character(1)))
+  }
+}
+pareto <- bind_rows(pareto) %>% arrange(desc(n_indicators), desc(n_patients))
+print(pareto, n = Inf)
+
+comp_wide <- comp_mat %>% select(Number, all_of(have))
+print(comp_wide, n = Inf)
+
+
+#####(2) line plot showing some index in part of patients (22,23,32) at four stagets
+library(openxlsx); library(dplyr); library(tidyr); library(ggplot2)
+library(patchwork); library(ggtext)
+
+lab_path   <- "E:/Cohort PPT/JIA/code/Labo.xlsx"
+treat_path <- "E:/Cohort PPT/JIA/code/treatment data.xlsx"
+clin_path  <- "E:/Cohort PPT/JIA/0903_Clean case.xlsx"
+
+stage_levels <- c("Before genetic diagnosis", "Maximum disease activity",
+                  "Max response", "Last follow-up")
+stage_short  <- c("Before Dx", "Flare", "Max response", "Last FU")
+
+ref_range <- data.frame(
+  Indicator = c("CRP", "ESR", "Total bilirubin", "LDH"),
+  lo = c(0.068, 0, 0.1, 109),
+  hi = c(8.2, 20, 1.2, 245),
+  stringsAsFactors = FALSE)
+
+dm <- data.frame(
+  full = c("Prednisolone", "Methylprednisolone", "Methotrexate (MTX)",
+           "Mycophenolate mofetil (MMF)", "Sulfasalazine", "Cyclophosphamide",
+           "Leflunomide", "Hydroxychloroquine (HCQ)", "Cyclosporine", "Tacrolimus",
+           "Azathioprine", "Adalimumab", "Etanercept", "Infliximab", "Anakinra",
+           "Canakinumab", "Firsekibart", "Tocilizumab", "Belimumab", "Tofacitinib",
+           "Baricitinib", "Upadacitinib", "Thalidomide", "Intravenous immunoglobulin",
+           "Celecoxib", "Diclofenac", "Ibuprofen", "Indomethacin", "Naproxen"),
+  abbr = c("PSL", "mPSL", "MTX", "MMF", "SSZ", "CYC", "LEF", "HCQ", "CsA", "TAC",
+           "AZA", "ADA", "ETA", "IFX", "ANA", "CAN", "FIR", "TCZ", "BLM", "TOF",
+           "BARI", "UPA", "THD", "IVIG", "CEL", "DIC", "IBU", "IND", "NAP"),
+  cat = c("conv", "conv", "conv", "conv", "conv", "conv", "conv", "conv", "conv", "conv",
+          "conv", "target", "target", "target", "target", "target", "target", "target",
+          "target", "target", "target", "target", "conv", "conv", "conv", "conv",
+          "conv", "conv", "conv"),
+  stringsAsFactors = FALSE)
+dm$key    <- gsub("\\s+", "", tolower(gsub("\\(.*\\)", "", dm$full)))
+dm$keyall <- gsub("\\s+", "", tolower(dm$full))
+target_abbr <- dm$abbr[dm$cat == "target"]
+
+reg_raw <- c("Non steroidal Anti-Inflammatory Drugs (NSAIDs)", "Glucocorticoids",
+             "Conventional synthetic DMARDs (csDMARDs)", "Anti-TNF", "Anti-IL-1",
+             "Anti-IL-6", "B-cell targeted therapy", "JAK inhibitors")
+
+read_labo <- function(path) {
+  raw <- read.xlsx(path, colNames = FALSE)
+  nm <- trimws(sub("\\(.*", "", as.character(unlist(raw[2, ]))))
+  nm[nm == "Serum amyloid A"] <- "SAA"
+  colnames(raw) <- nm
+  raw <- raw[-(1:2), ]
+  colnames(raw)[1:3] <- c("Number", "Name", "Stage")
+  raw %>% mutate(Number = trimws(as.character(Number)), Stage = trimws(as.character(Stage)))
+}
+
+num_code <- function(x) {
+  x <- trimws(as.character(x))
+  x[is.na(x) | x == "" | tolower(x) %in% c("not available", "na", "n/a", "unknown", "none")] <- NA
+  suppressWarnings(as.numeric(x))
+}
+
+resp_map <- c("Complete response" = "CR", "Partial response" = "PR", "Nonresponse" = "NR")
+resp_short <- function(x) {
+  if (length(x) == 0 || is.na(x)) return(NA_character_)
+  z <- trimws(as.character(x))
+  if (z %in% names(resp_map)) resp_map[[z]] else NA_character_
+}
+
+plot_lab_trajectory <- function(lab_path, treat_path, clin_path,
+                                markers, pts,
+                                line_col = "gray85", high_col = "#BB0021",
+                                normal_col = "#6699CC", target_drug_col = "#BB0021",
+                                point_size = 2.2, line_size = 1, fontsize = 8,
+                                x_angle = 45, x_hjust = 1, ncol_combine = 4) {
+  labo <- read_labo(lab_path)
+  treat <- read.xlsx(treat_path)
+  colnames(treat) <- make.names(colnames(treat))
+  reg_dcols <- make.names(reg_raw)
+  treat$Number <- trimws(as.character(treat$Number))
+  treat$Stage  <- trimws(as.character(treat$Stage))
+  
+  clin <- read.xlsx(clin_path)
+  colnames(clin) <- make.names(colnames(clin))
+  clin$ID    <- trimws(as.character(clin$ID))
+  clin$gene  <- trimws(as.character(clin$gene))
+  clin$num   <- suppressWarnings(as.numeric(sub("^[Pp]", "", clin$ID)))
+  gene_id <- setNames(clin$gene, clin$ID)
+  gene_num <- setNames(clin$gene, clin$num)
+  lookup_gene <- function(p) {
+    p <- trimws(as.character(p))
+    if (!is.na(gene_id[p])) return(unname(gene_id[p]))
+    n <- suppressWarnings(as.numeric(sub("^[Pp]", "", p)))
+    if (!is.na(n) && !is.na(gene_num[n])) return(unname(gene_num[n]))
+    NA_character_
+  }
+  
+  resp_col <- grep("response", colnames(treat), ignore.case = TRUE, value = TRUE)[1]
+  resp_tbl <- treat %>% filter(Stage == "Max response") %>%
+    distinct(Number, .keep_all = TRUE)
+  resp_id <- setNames(resp_tbl[[resp_col]], resp_tbl$Number)
+  lookup_resp <- function(p) {
+    p <- trimws(as.character(p))
+    if (length(resp_id[p]) == 0 || is.na(resp_id[p])) return(NA_character_)
+    resp_short(unname(resp_id[p]))
+  }
+  
+  have <- intersect(markers, colnames(labo))
+  if (length(have) < length(markers))
+    message("markers not found: ", paste(setdiff(markers, colnames(labo)), collapse = ", "))
+  for (v in have) labo[[v]] <- num_code(labo[[v]])
+  
+  long <- labo %>% filter(Stage %in% stage_levels) %>%
+    select(Number, Stage, all_of(have)) %>%
+    pivot_longer(all_of(have), names_to = "Indicator", values_to = "Value") %>%
+    left_join(ref_range, by = "Indicator") %>%
+    mutate(status = ifelse(!is.na(hi) & Value > hi, "high", "normal"))
+  
+  comp <- long %>% group_by(Number, Indicator) %>%
+    summarise(n = sum(!is.na(Value)), .groups = "drop") %>%
+    mutate(complete = n == 4)
+  miss <- comp %>% filter(!complete) %>% distinct(Number) %>% pull(Number)
+  if (length(miss)) message("incomplete patients dropped: ", paste(miss, collapse = ", "))
+  pts <- setdiff(pts, miss)
+  if (length(pts) == 0) stop("no patient with complete markers")
+  
+  parse_reg <- function(pid, stg) {
+    r <- treat[treat$Number == pid & treat$Stage == stg, , drop = FALSE]
+    if (!nrow(r)) return(c(NA_character_, NA_character_))
+    toks <- character(0)
+    for (cc in reg_dcols) {
+      x <- trimws(as.character(r[[cc]][1]))
+      if (is.na(x) || tolower(x) %in% c("unused", "no", "unknown", "yes", "", "not available", "na", "none")) next
+      for (pt in trimws(strsplit(x, ",|、|;|；|\n")[[1]])) {
+        pt <- trimws(pt)
+        if (pt == "" || grepl("other drugs", pt, ignore.case = TRUE)) next
+        k  <- gsub("\\s+", "", tolower(pt)); k1 <- sub("\\(.*\\)$", "", k)
+        i  <- match(k1, dm$key); if (is.na(i)) i <- match(k1, dm$keyall)
+        if (!is.na(i)) toks <- c(toks, dm$abbr[i])
+      }
+    }
+    toks <- unique(toks)
+    if (!length(toks)) return(c(NA_character_, NA_character_))
+    md <- ifelse(toks %in% target_abbr,
+                 paste0("<span style='color:", target_drug_col, "'>", toks, "</span>"), toks)
+    c(paste(toks, collapse = "+"), paste(md, collapse = "+"))
+  }
+  
+  drug_df <- expand.grid(Number = pts, Stage = stage_levels, stringsAsFactors = FALSE)
+  prs <- mapply(parse_reg, drug_df$Number, drug_df$Stage, SIMPLIFY = FALSE)
+  drug_df$Drug   <- vapply(prs, `[`, character(1), 1)
+  drug_df$DrugMd <- vapply(prs, `[`, character(1), 2)
+  drug_wide <- drug_df %>% pivot_wider(id_cols = Number, names_from = Stage, values_from = Drug)
+  
+  annot <- data.frame(
+    Number = pts,
+    gene = vapply(pts, lookup_gene, character(1)),
+    resp = vapply(pts, lookup_resp, character(1)),
+    stringsAsFactors = FALSE)
+  title_lk <- setNames(apply(annot, 1, function(r) {
+    tag <- paste(c(r["gene"], r["resp"]), collapse = ", ")
+    if (is.na(r["gene"]) && is.na(r["resp"])) r["Number"] else paste0(r["Number"], " (", tag, ")")
+  }), annot$Number)
+  
+  plots <- list()
+  for (j in seq_along(pts)) {
+    p <- pts[j]; show_strip <- (j == 1)
+    dat <- long %>% filter(Number == p, !is.na(Value))
+    dd  <- drug_df %>% filter(Number == p) %>% arrange(factor(Stage, levels = stage_levels))
+    xlab <- sapply(seq_along(stage_levels), function(i) {
+      d <- dd$DrugMd[i]
+      if (is.na(d)) stage_short[i] else paste0(stage_short[i], "\n", d)
+    })
+    strip_txt <- if (show_strip) element_text(size = 8, angle = 0, colour = "black") else element_blank()
+    plots[[p]] <- ggplot(dat, aes(x = factor(Stage, levels = stage_levels), y = Value)) +
+      geom_hline(aes(yintercept = lo), linetype = "dashed", colour = "grey60", linewidth = 0.3, na.rm = TRUE) +
+      geom_hline(aes(yintercept = hi), linetype = "dashed", colour = "grey60", linewidth = 0.3, na.rm = TRUE) +
+      geom_line(aes(group = Indicator), color = line_col, linewidth = line_size) +
+      geom_point(aes(color = status), size = point_size) +
+      scale_color_manual(values = c(high = high_col, normal = normal_col), guide = "none") +
+      facet_wrap(~ Indicator, ncol = 1, scales = "free_y", strip.position = "left",
+                 labeller = labeller(Indicator = function(x) x)) +
+      scale_x_discrete(labels = xlab) +
+      labs(title = unname(title_lk[p]), x = NULL, y = NULL) +
+      theme_classic(base_size = fontsize) +
+      theme(axis.text.x = element_markdown(size = 7, lineheight = 0.85, colour = "black",
+                                           angle = x_angle, hjust = x_hjust),
+            axis.text.y = element_text(size = 7, colour = "black"),
+            strip.text.y.left = strip_txt,
+            strip.background = element_blank(), strip.border = element_blank(),
+            panel.border = element_rect(colour = "black", fill = NA, linewidth = 0.3),
+            plot.title = element_text(size = 10, face = "bold", hjust = 0.5),
+            panel.spacing = unit(0.05, "lines"), panel.grid.minor = element_blank())
+  }
+  
+  combine <- wrap_plots(plots, ncol = ncol_combine) +
+    plot_layout(guides = "collect")
+  drug_dict <- dm %>% select(abbr, full, cat) %>% arrange(abbr)
+  
+  list(plots = plots, combine = combine, drug_wide = drug_wide, annot = annot,
+       drug_dict = drug_dict, comp = comp, selected = pts)
+}
+
+res <- plot_lab_trajectory(
+  lab_path = lab_path, treat_path = treat_path, clin_path = clin_path,
+  markers = c("CRP", "ESR"),
+  pts = c("P22", "P23", "P32"),
+  line_col = "gray85",
+  high_col = "#BB0021",
+  normal_col = "#007ABA",
+  target_drug_col = "#BB0021", 
+  point_size = 2.5, line_size = 1,
+  x_angle = 45, x_hjust = 1, ncol_combine = 3)
+
+res$annot
+res$drug_wide
+res$drug_dict
+res$combine
+
+write.xlsx(res$drug_dict,file="E:\\Cohort PPT\\JIA\\1210drug_dict.xlsx")
+
