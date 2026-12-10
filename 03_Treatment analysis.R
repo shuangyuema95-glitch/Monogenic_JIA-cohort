@@ -1,6 +1,9 @@
 ###treatment analysis
 ## 8-10 non-response, 4-7 partial response; 0-3 complete response
+
+
 ######1 effective drug count (proportion )
+####(1) 四个阶段一起绘图 使用有效药物列 展示最频繁使用的有效药物 不区分基因
 library(ggplot2)
 library(openxlsx)
 treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx")
@@ -126,6 +129,168 @@ res$horizontal
 res$pie           
 res$facet_v       
 res$facet_h
+
+#####(2)使用有效药物列 区分基因 区分阶段 热图 和 bubble plot
+library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+
+treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
+
+stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
+pathway_order <- c("Inflammasome", "NFKB", "Interferon regulation", "Immune metabolism", "IECD", "Uncategoried")
+gene_order <- c("NOD2", "TNFAIP3", "LPIN2", "NLRP3", "PSTPIP1", "MVK", "ADA2", "ELF4",
+                "LACC1", "RAC2", "TNFRSF1A", "XIAP", "COPA", "SOCS1", "UNC93B1")
+group_opts <- c("pathway", "gene")
+invalid_drug <- c("unused", "no", "unknown", "yes", "")
+
+drug_class <- list(
+  "Antibiotics" = c("Penicillin", "Cephalosporins", "Carbapenems", "Macrolides", "Quinolones", "Glycopeptides"),
+  "NSAIDs" = c("Ibuprofen", "Naproxen", "Diclofenac", "Indomethacin", "Celecoxib"),
+  "Glucocorticoids" = c("Prednisolone", "Methylprednisolone", "Dexamethasone"),
+  "csDMARDs" = c("Methotrexate (MTX)", "Sulfasalazine", "Cyclosporine", "Azathioprine", "Cyclophosphamide", "Hydroxychloroquine (HCQ)", "Mycophenolate mofetil (MMF)"),
+  "Anti-TNF" = c("Etanercept", "Adalimumab", "Infliximab", "Golimumab"),
+  "Anti-IL-1" = c("Anakinra", "Canakinumab", "Firsekibart"),
+  "Anti-IL-6" = c("Tocilizumab"),
+  "B-cell" = c("Rituximab", "Belimumab"),
+  "JAKi" = c("Tofacitinib", "Baricitinib", "Ruxolitinib", "Upadacitinib"),
+  "Colchicine" = "Colchicine",
+  "Immunomodulators" = "Thalidomide",
+  "Others" = c("Intravenous immunoglobulin", "Growth hormone", "Vitamin D", "Furosemide", "Plasma exchange", "Antibiotics"))
+map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE),
+                     class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
+map_df$key <- tolower(trimws(map_df$drug))
+
+class_levels <- c("Glucocorticoids", "csDMARDs", "Anti-TNF", "Anti-IL-1", "Anti-IL-6",
+                  "Others", "Colchicine", "Immunomodulators", "JAKi", "B-cell", "Antibiotics", "NSAIDs")
+
+eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
+
+d <- treat
+d$Number <- trimws(as.character(d$Number))
+for (v in c("pathway", "gene")) d[[v]] <- metainfo[[v]][match(d$Number, metainfo$ID)]
+d$gene <- toupper(trimws(as.character(d$gene)))
+d <- d[d$Stage %in% stages, ]
+d$Stage <- factor(d$Stage, levels = stages)
+
+rows <- list()
+for (i in seq_len(nrow(d))) {
+  eff <- d[[eff_col]][i]
+  if (is.na(eff) || trimws(as.character(eff)) %in% invalid_drug) next
+  for (pt in strsplit(as.character(eff), ",|、|;|；|\n")[[1]]) {
+    drug <- trimws(pt)
+    if (drug == "" || tolower(drug) %in% tolower(invalid_drug)) next
+    hit <- map_df[tolower(drug) == map_df$key, ]
+    cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
+    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i],
+                                           pathway = d$pathway[i], gene = d$gene[i], drug = drug, class = cls, stringsAsFactors = FALSE)
+  }
+}
+long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
+
+agg_eff <- function(group) {
+  group <- match.arg(group, group_opts)
+  x <- long
+  x$grp <- x[[group]]
+  x %>% count(Stage, pathway, grp, drug, class, name = "n") %>%
+    group_by(Stage, grp) %>% mutate(prop = n / sum(n)) %>% ungroup()
+}
+
+grp_levels <- function(agg, group) {
+  if (group == "pathway") return(intersect(pathway_order, unique(agg$pathway)))
+  intersect(gene_order, unique(agg$grp))
+}
+
+drug_levels <- function(agg) {
+  agg %>% group_by(drug) %>% summarise(t = sum(n), .groups = "drop") %>%
+    arrange(desc(t)) %>% pull(drug)
+}
+
+prep_stage <- function(agg, s, group) {
+  a <- agg %>% filter(Stage == s)
+  present <- intersect(class_levels, unique(a$class))
+  lv <- grp_levels(agg, group); dl <- drug_levels(agg)
+  a$grp <- factor(a$grp, levels = intersect(lv, unique(a$grp)))
+  a$drug <- factor(a$drug, levels = rev(dl))
+  a$class <- factor(a$class, levels = present)
+  a
+}
+
+theme_base <- function() {
+  theme_classic() + theme(
+    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+    panel.spacing.y = unit(0.35, "lines"),
+    strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
+    strip.text = element_text(color = "black", size = 8, face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 7),
+    axis.text.y = element_text(color = "black", size = 7),
+    axis.ticks = element_line(color = "black"),
+    axis.line = element_line(color = "black"),
+    legend.position = "top",
+    plot.title = element_text(color = "black", size = 9))
+}
+
+plot_bubble_by_stage <- function(group = "gene", point_col = "#6699CC", size_range = c(3, 9)) {
+  agg <- agg_eff(group)
+  n_breaks <- sort(unique(agg$n))
+  out <- lapply(stages, function(s) {
+    a <- prep_stage(agg, s, group)
+    ggplot(a, aes(x = grp, y = drug, size = n)) +
+      geom_point(shape = 21, fill = point_col, color = "black", alpha = 0.9, stroke = 0.4) +
+      scale_size_continuous(name = "No. of patients", range = size_range, breaks = n_breaks) +
+      facet_grid(class ~ ., scales = "free_y", space = "free_y", drop = TRUE) +
+      labs(x = NULL, y = NULL, title = s) +
+      theme_base()
+  })
+  names(out) <- stages
+  out$combined <- wrap_plots(out[stages], nrow = 1)
+  out
+}
+
+plot_heatmap_by_stage <- function(group = "gene", value = c("n", "prop"),
+                                  low_col = "#EAF2F9", high_col = "#6699CC") {
+  value <- match.arg(value)
+  agg <- agg_eff(group)
+  fill_lab <- if (value == "n") "No. of patients" else "Proportion within group"
+  out <- lapply(stages, function(s) {
+    a <- agg %>% filter(Stage == s)
+    present <- intersect(class_levels, unique(a$class))
+    lv <- grp_levels(agg, group); dl <- drug_levels(agg)
+    a$grp <- factor(a$grp, levels = rev(intersect(lv, unique(a$grp))))
+    a$drug <- factor(a$drug, levels = dl)
+    a$class <- factor(a$class, levels = present)
+    lab <- if (value == "n") a$n else paste0(round(a$prop * 100, 1), "%")
+    ggplot(a, aes(x = drug, y = grp, fill = .data[[value]])) +
+      geom_tile(color = "white", linewidth = 0.4) +
+      geom_text(aes(label = lab), size = 2, color = "black") +
+      scale_fill_gradient(low = low_col, high = high_col, name = fill_lab) +
+      facet_grid(. ~ class, scales = "free_x", space = "free_x", drop = TRUE) +
+      labs(x = NULL, y = NULL, title = s) +
+      theme_base()
+  })
+  names(out) <- stages
+  out$combined <- wrap_plots(out[stages], nrow = 1)
+  out
+}
+
+bubble_gene <- plot_bubble_by_stage("gene", point_col = "#6699CC", size_range = c(3, 9))
+bubble_gene[["Max response"]]
+bubble_gene$combined
+
+hm_gene_n <- plot_heatmap_by_stage("gene", value = "n", low_col = "#F1BAAB", high_col = "#BB0021")
+hm_gene_n$`Maximum disease activity` | hm_gene_n$`Max response`
+hm_gene_n$`Max response`
+hm_gene_n$combined
+
+hm_gene_prop <- plot_heatmap_by_stage("gene", value = "prop", low_col = "#FFEFC1", high_col = "#BB0021")
+hm_gene_prop$`Max response`
+
+bubble_pathway <- plot_bubble_by_stage("pathway", point_col = "#6699CC")
+hm_pathway_n <- plot_heatmap_by_stage("pathway", value = "n", low_col = "#EAF2F9", high_col = "#6699CC")
+
+
+
+
 
 ######2 sig use (no result was detected with p.adjust < 0.05)
 library(openxlsx)
@@ -547,6 +712,265 @@ res_split[["Maximum disease activity"]]$combo
 res_split[["Max response"]]$combo
 
 
+###(3) bubble plot and lolliplot for most frequent drug at the "Max response" stages
+library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
+
+stage_focus <- "Max response"
+resp_levels <- c("Complete response", "Partial response", "Nonresponse")
+resp_col <- c("Complete response" = "#BB0021", "Partial response" = "gray90", "Nonresponse" = "#8C8C8C")
+pathway_order <- c("Inflammasome", "NFKB", "Interferon regulation", "Immune metabolism", "IECD", "Uncategoried")
+group_opts <- c("pathway", "gene", "mechanism", "inheritance")
+
+bio_whitelist <- c("Etanercept", "Adalimumab", "Infliximab", "Golimumab", "Yisaipu",
+                   "Anakinra", "Canakinumab", "Firsekibart", "Tocilizumab", "Rituximab",
+                   "Belimumab", "Tofacitinib", "Baricitinib", "Ruxolitinib", "Upadacitinib")
+bio_cols <- make.names(c("Anti-TNF", "Anti-IL-1", "Anti-IL-6", "B-cell targeted therapy", "JAK inhibitors"))
+conv_cols <- make.names(c("Antibiotics", "Non steroidal Anti-Inflammatory Drugs (NSAIDs)",
+                          "Glucocorticoids", "Conventional synthetic DMARDs (csDMARDs)", "Intravenous immunoglobulin (IVIG)",
+                          "Colchicine", "Growth hormone", "Immunomodulators"))
+invalid_drug <- c("unused", "no", "unknown", "yes", "")
+drug_pal <- c("#6699CC", "#FEC260", "#AF478A", "#EC706E", "#847AB3", "#9CD2ED")
+
+resp_colname <- grep("Response", colnames(treat), value = TRUE)[1]
+
+d <- treat
+d$Number <- trimws(as.character(d$Number))
+for (v in c("pathway", "gene", "mechanism", "inheritance"))
+  d[[v]] <- metainfo[[v]][match(d$Number, metainfo$ID)]
+d$gene <- toupper(trimws(as.character(d$gene)))
+d <- d[d$Stage == stage_focus, ]
+d <- d[!(is.na(d$gene) & is.na(d$pathway)), ]
+
+is_bio <- function(x) tolower(trimws(x)) %in% tolower(bio_whitelist)
+clean_drug <- function(x) { x <- trimws(gsub("\\([^)]*\\)", "", as.character(x))); gsub("\\s+", " ", x) }
+
+extract_cols <- function(cols, cat) {
+  d %>% pivot_longer(all_of(cols), names_to = "bcol", values_to = "drug") %>%
+    mutate(drug = clean_drug(drug)) %>%
+    filter(drug != "", !(tolower(drug) %in% tolower(invalid_drug))) %>%
+    filter(if (cat == "bio") is_bio(drug) else !is_bio(drug)) %>%
+    transmute(Number = Number, pathway = pathway, gene = gene, drug = drug, cat = cat) %>%
+    distinct(Number, drug, .keep_all = TRUE)
+}
+bio_df <- extract_cols(bio_cols, "bio")
+conv_df <- extract_cols(conv_cols, "conv")
+top_drug <- function(df, group) {
+  group <- match.arg(group, group_opts)
+  df %>% count(.data[[group]], pathway, drug, name = "n") %>%
+    group_by(.data[[group]]) %>% arrange(desc(n), .by_group = TRUE) %>% slice_head(n = 1) %>% ungroup()
+}
+resp_subset <- function(df) {
+  pats <- unique(df$Number)
+  d %>% filter(Number %in% pats) %>%
+    filter(trimws(as.character(.data[[resp_colname]])) %in% resp_levels) %>%
+    mutate(resp = factor(trimws(as.character(.data[[resp_colname]])), levels = resp_levels))
+}
+order_levels <- function(df, group) {
+  if (group == "pathway") return(intersect(pathway_order, unique(df$pathway)))
+  df %>% group_by(pathway, gene) %>% summarise(t = sum(n), .groups = "drop") %>%
+    arrange(factor(pathway, levels = pathway_order), desc(t)) %>% pull(gene)
+}
+prep_grp <- function(df, group) { df$grp <- as.character(df[[group]]); df }
+plot_lolly <- function(df, group, title = NULL) {
+  df <- prep_grp(df, group)
+  lv <- order_levels(df, group); df$grp <- factor(df$grp, levels = lv)
+  dl <- sort(unique(df$drug)); pal <- setNames(rep(drug_pal, length.out = length(dl)), dl)
+  ggplot(df, aes(x = grp, y = n, fill = drug)) +
+    geom_segment(aes(x = grp, xend = grp, y = 0, yend = n), color = "gray90", linewidth = 0.8) +
+    geom_point(size = 4.5, shape = 21, color = "black", stroke = 0.5) +
+    geom_text(aes(label = n), size = 2.2, color = "black", nudge_y = 0.1) +
+    scale_fill_manual(values = pal, name = NULL) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+    labs(x = NULL, y = "No. of treatments", title = title) +
+    theme_classic() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 7),
+          axis.text.y = element_text(color = "black", size = 7),
+          axis.ticks = element_line(color = "black"), axis.line = element_line(color = "black"),
+          legend.position = "top", plot.title = element_text(color = "black", size = 9))
+}
+
+plot_resp <- function(df, group) {
+  df <- prep_grp(df, group)
+  agg <- df %>% count(grp, .data[[group]], pathway, resp, name = "n")
+  lv <- order_levels(agg, group); agg$grp <- factor(agg$grp, levels = lv)
+  ggplot(agg, aes(x = grp, y = n, fill = resp)) +
+    geom_col(width = 0.7, color = "white") +
+    geom_text(aes(label = n), position = position_stack(vjust = 0.5), size = 2.6, color = "black") +
+    scale_fill_manual(values = resp_col, name = NULL) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.12))) +
+    labs(x = NULL, y = "No. of patients") +
+    theme_classic() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 7),
+          axis.text.y = element_text(color = "black", size = 7),
+          axis.ticks = element_line(color = "black"), axis.line = element_line(color = "black"),
+          legend.position = "top")
+}
+
+bio_g_top <- top_drug(bio_df, "gene"); conv_g_top <- top_drug(conv_df, "gene")
+bio_g_resp <- resp_subset(bio_df); conv_g_resp <- resp_subset(conv_df)
+p_bio_g_lolly <- plot_lolly(bio_g_top, "gene", "Targeted therapy")
+p_bio_g_resp <- plot_resp(bio_g_resp, "gene")
+p_conv_g_lolly <- plot_lolly(conv_g_top, "gene", "Conventional therapy")
+p_conv_g_resp <- plot_resp(conv_g_resp, "gene")
+(p_bio_g_lolly / p_bio_g_resp) | (p_conv_g_lolly / p_conv_g_resp)
+
+bio_p_top <- top_drug(bio_df, "pathway"); conv_p_top <- top_drug(conv_df, "pathway")
+bio_p_resp <- resp_subset(bio_df); conv_p_resp <- resp_subset(conv_df)
+p_bio_p_lolly <- plot_lolly(bio_p_top, "pathway", "Targeted therapy")
+p_bio_p_resp <- plot_resp(bio_p_resp, "pathway")
+p_conv_p_lolly <- plot_lolly(conv_p_top, "pathway", "Conventional therapy")
+p_conv_p_resp <- plot_resp(conv_p_resp, "pathway")
+(p_bio_p_lolly / p_bio_p_resp) | (p_conv_p_lolly / p_conv_p_resp)
+
+####(4) 结果用(3)的看上去非常繁琐 还是改成直接用气泡图展示结果
+library(openxlsx); library(dplyr); library(tidyr)
+library(ggplot2); library(patchwork); library(scatterpie)
+
+treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+colnames(treat) <- make.names(colnames(treat))
+colnames(metainfo) <- make.names(colnames(metainfo))
+
+gene_order <- c("LPIN2", "MVK", "NLRP3", "PSTPIP1", "TNFAIP3", "COPA", "SOCS1",
+                "UNC93B1", "LACC1", "XIAP", "ADA2", "ELF4")
+
+drug_grp1 <- c("JAK inhibitors", "Anti-IL-6", "Anti-IL-1", "Anti-TNF",
+               "B-cell targeted therapy")
+drug_grp2 <- c("Non steroidal Anti-Inflammatory Drugs (NSAIDs)", "Glucocorticoids",
+               "Conventional synthetic DMARDs (csDMARDs)")
+
+invalid_drug <- c("unused", "no", "unknown", "yes", "")
+resp_levels <- c("Complete response", "Partial response")
+
+plot_pie_drug <- function(stage = "Max response",
+                          orientation = c("drug_x", "gene_x"),
+                          size_mode = c("fixed", "scaled"),
+                          fixed_r = 0.35,
+                          size_scale = 1.0,
+                          r_min = 0.18, r_max = 0.42,
+                          cr_col = "#EC706E", pr_col = "gray90") {
+  orientation <- match.arg(orientation)
+  size_mode <- match.arg(size_mode)
+  out_col <- grep("Response", colnames(treat), value = TRUE)[1]
+  d <- treat[treat$Stage == stage, ]
+  d$Number <- trimws(as.character(d$Number))
+  d$gene <- toupper(trimws(as.character(metainfo$gene[match(d$Number, metainfo$ID)])))
+  d$pathway <- as.character(metainfo$pathway[match(d$Number, metainfo$ID)])
+  d$resp <- trimws(as.character(d[[out_col]]))
+  
+  drug_all <- make.names(c(drug_grp1, drug_grp2))
+  
+  long <- d %>%
+    filter(!is.na(resp), resp %in% resp_levels) %>%
+    pivot_longer(all_of(drug_all), names_to = "class", values_to = "drug") %>%
+    mutate(drug = trimws(as.character(drug))) %>%
+    filter(drug != "", !(tolower(drug) %in% tolower(invalid_drug)),
+           !is.na(gene), !is.na(pathway),
+           !grepl("other drugs|line 19|joint aspiration|cephalosporin|thalidomide",
+                  drug, ignore.case = TRUE))
+  
+  wide <- long %>%
+    group_by(gene, pathway, drug, class, resp) %>%
+    summarise(n_r = n(), .groups = "drop") %>%
+    pivot_wider(names_from = resp, values_from = n_r, values_fill = 0) %>%
+    rename(cr = "Complete response", pr = "Partial response") %>%
+    mutate(cr = as.integer(cr), pr = as.integer(pr), total = cr + pr) %>%
+    filter(total > 0)
+  
+  message(stage, " | cells: ", nrow(wide), " | mixed CR+PR: ",
+          sum(wide$cr > 0 & wide$pr > 0))
+  
+  mk <- function(grp, title) {
+    dd <- wide %>% filter(class %in% make.names(grp))
+    if (nrow(dd) == 0) return(ggplot() + theme_void())
+    
+    dd$class <- factor(dd$class, levels = make.names(grp))
+    gene_lv <- intersect(gene_order, unique(dd$gene))
+    dd$gene <- factor(dd$gene, levels = gene_lv)
+    
+    drug_lv <- dd %>%
+      group_by(class, drug) %>% summarise(t = sum(total), .groups = "drop") %>%
+      arrange(class, desc(t)) %>% pull(drug)
+    dd$drug <- factor(dd$drug, levels = drug_lv)
+    
+    if (size_mode == "scaled") {
+      min_t <- min(dd$total); max_t <- max(dd$total)
+      dd$r_val <- size_scale * (r_min + (r_max - r_min) *
+                                  sqrt((dd$total - min_t) / (max_t - min_t + 1e-9)))
+    } else {
+      dd$r_val <- fixed_r * size_scale
+    }
+    
+    if (orientation == "drug_x") {
+      dd$x <- as.integer(dd$drug); dd$y <- as.integer(dd$gene)
+      x_lv <- drug_lv; y_lv <- gene_lv
+    } else {
+      dd$x <- as.integer(dd$gene); dd$y <- as.integer(dd$drug)
+      x_lv <- gene_lv; y_lv <- drug_lv
+    }
+    
+    dd <- dd %>%
+      mutate(frac_cr = cr / total,
+             frac_pr = pr / total,
+             ang_cr = frac_cr * pi,
+             ang_pr = frac_cr * pi + frac_pr * pi,
+             lab_x_cr = x + r_val * 0.5 * cos(ang_cr),
+             lab_y_cr = y + r_val * 0.5 * sin(ang_cr),
+             lab_x_pr = x + r_val * 0.5 * cos(ang_pr),
+             lab_y_pr = y + r_val * 0.5 * sin(ang_pr))
+    
+    y_scale <- scale_y_continuous(breaks = seq_along(y_lv), labels = y_lv,
+                                  expand = expansion(add = 0.5), trans = "reverse")
+    
+    ggplot() +
+      geom_scatterpie(data = dd, aes(x = x, y = y, r = r_val),
+                      cols = c("cr", "pr"), size = 0, color = NA) +
+      geom_text(data = filter(dd, cr > 0), aes(x = lab_x_cr, y = lab_y_cr, label = cr),
+                size = 2.4, color = "black") +
+      geom_text(data = filter(dd, pr > 0), aes(x = lab_x_pr, y = lab_y_pr, label = pr),
+                size = 2.4, color = "black") +
+      scale_fill_manual(values = c(cr_col, pr_col), labels = c("CR", "PR"), name = NULL) +
+      scale_x_continuous(breaks = seq_along(x_lv), labels = x_lv,
+                         expand = expansion(add = 0.5)) +
+      y_scale +
+      labs(x = NULL, y = NULL, title = title) +
+      theme_bw() +
+      theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+            panel.grid.major.x = element_line(colour = "grey88", linewidth = 0.25, linetype = "dashed"),
+            panel.grid.major.y = element_line(colour = "grey88", linewidth = 0.25, linetype = "22"),
+            panel.grid.minor = element_blank(),
+            axis.text.x = element_text(angle = 45, hjust = 1, size = 7, color = "black"),
+            axis.text.y = element_text(size = 7, color = "black"),
+            axis.ticks = element_line(color = "black"),
+            axis.line = element_line(color = "black"),
+            legend.position = "bottom",
+            plot.title = element_text(color = "black", size = 9, face = "bold"),
+            plot.margin = margin(3, 3, 3, 4, "mm"))
+  }
+  
+  p1 <- mk(drug_grp1, "Targeted therapies")
+  p2 <- mk(drug_grp2, "Conventional therapies")
+  combo <- (p1 | p2) + plot_layout(widths = c(1, 1))
+  list(grp1 = p1, grp2 = p2, combo = combo, data = wide)
+}
+
+res_drug_x <- plot_pie_drug(
+  stage = "Max response", orientation = "drug_x",
+  size_mode = "fixed", fixed_r = 0.35, size_scale = 1.0,
+  cr_col = "#EC706E", pr_col = "gray90"
+)
+res_drug_x$data
+res_drug_x$combo
+
+res_gene_x <- plot_pie_drug(
+  stage = "Max response", orientation = "gene_x",
+  size_mode = "fixed", fixed_r = 0.35, size_scale = 1.0,
+  cr_col = "#EC706E", pr_col = "gray90"
+)
+res_gene_x$combo
 
 ######4 upset plots for combined therapies and line plot for disease  activity score 
 ### JIA combination therapy module: UpSet + gene-labeled score + pathway heat/pie remove non-response  only including partial and complete response
@@ -726,6 +1150,7 @@ res_combo[["Maximum disease activity"]]$table
 res_combo[["Max response"]]$table
 
 #######5 Sangke plots for targeted therapy
+####(1) only targeted drugs
 library(openxlsx); library(dplyr); library(ggplot2); library(ggalluvial)
 
 treat <- read.xlsx("E:/Cohort PPT/JIA/code/treatment data.xlsx")
@@ -817,16 +1242,127 @@ sk_all <- lapply(stages, sankey_bundle)
 names(sk_all) <- stages
 data.frame(Stage = stages, n = sapply(sk_all, function(x) nrow(x$data)))
 
-sk_all[["Maximum disease activity"]]$pathway$plot
-sk_all[["Maximum disease activity"]]$gene$plot
-p1<-sk_all[["Maximum disease activity"]]$four$plot
-sk_all[["Max response"]]$pathway$plot
-sk_all[["Max response"]]$gene$plot
-p2<-sk_all[["Max response"]]$four$plot
 
-library(patchwork)
-p1/p2
+p1<-sk_all[["Max response"]]$four$plot
+p1
 
+
+####(2) add conventional drugs
+library(openxlsx); library(dplyr); library(ggplot2); library(ggalluvial); library(patchwork)
+
+treat <- read.xlsx("E:/Cohort PPT/JIA/code/treatment data.xlsx")
+clin  <- read.xlsx("E:/Cohort PPT/JIA/0903_Clean case.xlsx")
+
+class_cols  <- 5:13
+short_names <- c("Antibiotics", "NSAIDs", "Glucocorticoids", "csDMARDs",
+                 "Anti-TNF", "Anti-IL-1", "Anti-IL-6", "B-cell", "JAKi")
+treat2 <- treat
+colnames(treat2)[class_cols] <- short_names
+
+pathway_col <- c(NFKB = "#B3D1E7", Inflammasome = "#6699CC", `Immune metabolism` = "#847AB3",
+                 `Interferon regulation` = "#EC706E", IECD = "#FEC260", Uncategoried = "#EBB1A4")
+
+drug_tar  <- c("Anti-TNF", "Anti-IL-1", "Anti-IL-6", "B-cell", "JAKi")
+drug_conv <- c("NSAIDs", "Glucocorticoids", "csDMARDs")
+
+gene_order <- c("LPIN2", "MVK", "NLRP3", "PSTPIP1", "TNFAIP3", "COPA", "SOCS1",
+                "UNC93B1", "LACC1", "XIAP", "ADA2", "ELF4")
+resp_levels <- c("Complete response", "Partial response")
+
+sankey_df <- function(stage, drug_cols, min_class = 1,
+                      drop_nonresponse = TRUE, exclude_unused = TRUE) {
+  data1 <- filter(treat2, Stage == stage)
+  mid <- apply(data1[, drug_cols, drop = FALSE], 1, function(r) {
+    v <- trimws(r[!is.na(r) & trimws(r) != "unused"])
+    v <- v[!grepl("other drugs|line 19|joint aspiration|cephalosporin|thalidomide",
+                  v, ignore.case = TRUE)]
+    if (length(v) == 0) "unused" else paste(v, collapse = " & ")
+  })
+  oc <- grep("Response", colnames(data1), value = TRUE)[1]
+  df <- data.frame(pathway = clin$pathway[match(data1$Number, clin$ID)],
+                   gene = clin$gene[match(data1$Number, clin$ID)],
+                   combo = mid,
+                   outcome = trimws(as.character(data1[[oc]])),
+                   stringsAsFactors = FALSE)
+  df <- df[!is.na(df$pathway) & df$outcome != "unknown", ]
+  if (drop_nonresponse) df <- df[df$outcome != "Nonresponse", ]
+  if (exclude_unused)   df <- df[df$combo != "unused", ]
+  if (min_class > 1) {
+    n_class <- sapply(strsplit(df$combo, " & "), length)
+    df <- df[n_class >= min_class, ]
+  }
+  df$gene <- factor(df$gene, levels = intersect(gene_order, unique(df$gene)))
+  df$outcome <- factor(df$outcome, levels = resp_levels)
+  df
+}
+
+plot_sankey3 <- function(df, by = c("pathway", "gene"), width = 0.44,
+                         colors = pathway_col, label_size = 2.5) {
+  by <- match.arg(by)
+  df$A1 <- factor(df[[by]])
+  df$combo <- factor(df$combo)
+  df$outcome <- factor(df$outcome)
+  p <- ggplot(df, aes(axis1 = A1, axis2 = combo, axis3 = outcome)) +
+    geom_alluvium(aes(fill = pathway), width = width) +
+    geom_stratum(width = width, fill = "grey92", color = "black") +
+    geom_text(stat = "stratum", aes(label = after_stat(stratum)), size = label_size) +
+    scale_x_discrete(limits = c(ifelse(by == "pathway", "Pathway", "Gene"), "Drugs", "Outcome"),
+                     expand = c(0.05, 0.05)) +
+    scale_fill_manual(values = colors) +
+    labs(x = NULL, y = NULL) +
+    theme_void() +
+    theme(legend.position = "none")
+  list(plot = p, data = df)
+}
+
+plot_sankey4 <- function(df, width = 0.36, colors = pathway_col, label_size = 2.0) {
+  df$pathway <- factor(df$pathway)
+  df$gene <- factor(df$gene)
+  df$combo <- factor(df$combo)
+  df$outcome <- factor(df$outcome)
+  p <- ggplot(df, aes(axis1 = pathway, axis2 = gene, axis3 = combo, axis4 = outcome)) +
+    geom_alluvium(aes(fill = pathway), width = width) +
+    geom_stratum(width = width, fill = "grey92", color = "black") +
+    geom_text(stat = "stratum", aes(label = after_stat(stratum)), size = label_size) +
+    scale_x_discrete(limits = c("Pathway", "Gene", "Drugs", "Outcome"),
+                     expand = c(0.05, 0.05)) +
+    scale_fill_manual(values = colors) +
+    labs(x = NULL, y = NULL) +
+    theme_void() +
+    theme(legend.position = "none")
+  list(plot = p, data = df)
+}
+
+build_bundle <- function(df) {
+  list(pathway = plot_sankey3(df, "pathway"),
+       gene    = plot_sankey3(df, "gene"),
+       four    = plot_sankey4(df),
+       data    = df)
+}
+
+# targeted therapies
+df_tar <- sankey_df("Max response", drug_tar)
+message("Targeted | patients: ", nrow(df_tar),
+        " | CR: ", sum(df_tar$outcome == "Complete response"),
+        " | PR: ", sum(df_tar$outcome == "Partial response"))
+tar <- build_bundle(df_tar)
+
+# conventional therapies
+df_conv <- sankey_df("Max response", drug_conv)
+message("Conventional | patients: ", nrow(df_conv),
+        " | CR: ", sum(df_conv$outcome == "Complete response"),
+        " | PR: ", sum(df_conv$outcome == "Partial response"))
+conv <- build_bundle(df_conv)
+
+# targeted plots
+tar$pathway$plot
+tar$gene$plot
+tar$four$plot
+
+# conventional plots
+conv$pathway$plot
+conv$gene$plot
+conv$four$plot
 
 #######7 response count for each gene and pathway at four stages (bar and pie plots)
 library(openxlsx); library(dplyr); library(tidyr); library(ggplot2)
@@ -1035,3 +1571,187 @@ p_bio_pathway_lolly
 library(patchwork)
 p_bio_pathway_lolly / p_resp_pathway +
   plot_layout(heights = c(0.85, 1.35))
+p_bio_gene_lolly/p_resp_gene+
+  plot_layout(heights = c(0.68, 1.32))
+
+####9  detail drug information for each patient at the max response stage (replace upset plots)
+library(openxlsx); library(dplyr); library(pheatmap)
+library(gtable); library(grid)
+
+treat <- read.xlsx("E:/Cohort PPT/JIA/code/treatment data.xlsx")
+clin  <- read.xlsx("E:/Cohort PPT/JIA/0903_Clean case.xlsx")
+colnames(treat) <- make.names(colnames(treat))
+colnames(clin)  <- make.names(colnames(clin))
+
+stopifnot(all(c("ID", "gene", "pathway", "mechanism") %in% colnames(clin)))
+gene_lk  <- setNames(clin$gene, clin$ID)
+pw_lk    <- setNames(clin$pathway, clin$ID)
+mech_lk  <- setNames(clin$mechanism, clin$ID)
+
+gene_order <- c("LPIN2", "MVK", "NLRP3", "PSTPIP1", "TNFAIP3", "COPA", "SOCS1",
+                "UNC93B1", "LACC1", "XIAP", "ADA2", "ELF4")
+pathway_col <- c(NFKB = "#B3D1E7", Inflammasome = "#6699CC", `Immune metabolism` = "#847AB3",
+                 `Interferon regulation` = "#EC706E", IECD = "#FEC260", Uncategoried = "#EBB1A4")
+
+target_cols <- c("JAK inhibitors", "Anti-IL-6", "Anti-IL-1", "Anti-TNF", "B-cell targeted therapy")
+conv_cols  <- c("Non steroidal Anti-Inflammatory Drugs (NSAIDs)", "Glucocorticoids",
+                "Conventional synthetic DMARDs (csDMARDs)")
+class_short <- c(`JAK inhibitors` = "JAKi", `Anti-IL-6` = "Anti-IL-6", `Anti-IL-1` = "Anti-IL-1",
+                 `Anti-TNF` = "Anti-TNF", `B-cell targeted therapy` = "B-cell",
+                 `Non steroidal Anti-Inflammatory Drugs (NSAIDs)` = "NSAIDs",
+                 `Glucocorticoids` = "GC",
+                 `Conventional synthetic DMARDs (csDMARDs)` = "csDMARDs")
+class_order <- c("JAKi", "Anti-IL-6", "Anti-IL-1", "Anti-TNF", "B-cell",
+                 "NSAIDs", "GC", "csDMARDs")
+target_short <- unname(class_short[target_cols])
+
+invalid_drug <- c("unused", "no", "unknown", "yes", "")
+resp_map     <- c(`Complete response` = "CR", `Partial response` = "PR")
+
+remove_anno_border <- function(p) {
+  lay <- p$gtable$layout
+  for (i in seq_len(nrow(lay))) {
+    if (grepl("annotation", lay$name[i])) {
+      g <- p$gtable$grobs[[i]]
+      if (inherits(g, "rect")) { g$gp$col <- NA; p$gtable$grobs[[i]] <- g }
+      if (!is.null(g$children)) {
+        for (k in seq_along(g$children)) {
+          if (inherits(g$children[[k]], "rect")) g$children[[k]]$gp$col <- NA
+        }
+      }
+    }
+  }
+  p
+}
+
+plot_patient_heatmap <- function(stage = "Max response",
+                                 therapy = c("split", "all", "targeted", "conv"),
+                                 used_col = "#EC706E", empty_col = "gray85",
+                                 cellwidth = 13, cellheight = 11, fontsize = 8,
+                                 resp_colors = c(CR = "#BB0021", PR = "#BFD3E6"),
+                                 mech_colors = c(deficiency = "#6699CC",
+                                                 `gain-of-function` = "#FEC260",
+                                                 haploinsufficiency = "#AF478A"),
+                                 class_colors = c(JAKi = "#EC706E", `Anti-IL-6` = "#FEC260",
+                                                  `Anti-IL-1` = "#847AB3", `Anti-TNF` = "#6699CC",
+                                                  `B-cell` = "#9CD2ED", NSAIDs = "#EBB1A4",
+                                                  GC = "#B3D1E7", csDMARDs = "#D9C2D9")) {
+  therapy <- match.arg(therapy)
+  out_col <- grep("Response", colnames(treat), value = TRUE)[1]
+  d <- treat[treat$Stage == stage, ]
+  d$Number <- trimws(as.character(d$Number))
+  d$gene    <- unname(gene_lk[d$Number])
+  d$pathway <- unname(pw_lk[d$Number])
+  d$mech    <- unname(mech_lk[d$Number])
+  d$resp    <- trimws(as.character(d[[out_col]]))
+  
+  if (length(d$gene) != nrow(d)) stop("gene lookup length mismatch")
+  if (all(is.na(d$gene))) stop("no gene matched: check clean case ID vs treatment Number")
+  
+  raw_cols  <- c(target_cols, conv_cols)
+  drug_cols <- make.names(raw_cols)
+  short_vec <- unname(class_short[raw_cols])
+  
+  recs <- list()
+  for (i in seq_len(nrow(d))) {
+    for (k in seq_along(drug_cols)) {
+      cc <- drug_cols[k]; cl <- short_vec[k]
+      v <- trimws(as.character(d[[cc]][i]))
+      if (is.na(v) || tolower(v) %in% tolower(invalid_drug)) next
+      for (pt in strsplit(v, ",|、|;|；|\n")[[1]]) {
+        pt <- trimws(pt)
+        if (pt == "") next
+        recs[[length(recs) + 1]] <- data.frame(
+          Number = d$Number[i], gene = d$gene[i], pathway = d$pathway[i],
+          mech = d$mech[i], resp = d$resp[i], drug = pt, class = cl,
+          used = 1L, stringsAsFactors = FALSE)
+      }
+    }
+  }
+  lm <- do.call(rbind, recs)
+  lm <- lm[lm$resp %in% names(resp_map) & !is.na(lm$pathway), ]
+  lm$resp_short <- resp_map[lm$resp]
+  
+  meta <- lm %>% distinct(Number, gene, pathway, mech, resp_short)
+  dc   <- lm %>% distinct(drug, class)
+  
+  tar_d <- dc %>% filter(class %in% target_short) %>%
+    mutate(o = match(class, class_order)) %>% arrange(o, drug) %>% distinct(drug) %>% pull(drug)
+  conv_d <- dc %>% filter(!class %in% target_short) %>%
+    mutate(o = match(class, class_order)) %>% arrange(o, drug) %>% distinct(drug) %>% pull(drug)
+  
+  pat_lv <- meta %>%
+    mutate(gene = factor(gene, levels = intersect(gene_order, unique(gene)))) %>%
+    arrange(gene, Number) %>% pull(Number)
+  
+  gene_pw <- meta %>% distinct(gene, pathway)
+  gene_pal <- setNames(pathway_col[gene_pw$pathway], gene_pw$gene)
+  
+  draw_hm <- function(drug_lv, tag = "") {
+    mat <- matrix(0L, nrow = length(drug_lv), ncol = length(pat_lv),
+                  dimnames = list(drug_lv, pat_lv))
+    for (i in seq_len(nrow(lm))) if (lm$drug[i] %in% drug_lv) {
+      mat[lm$drug[i], lm$Number[i]] <- 1L
+    }
+    
+    col_anno <- meta %>% filter(Number %in% pat_lv) %>%
+      arrange(match(Number, pat_lv)) %>% select(Number, resp_short, mech, gene) %>%
+      tibble::column_to_rownames("Number")
+    colnames(col_anno)[1] <- "Response"
+    row_anno <- dc %>% filter(drug %in% drug_lv) %>% select(drug, class) %>%
+      tibble::column_to_rownames("drug")
+    
+    common_cols <- intersect(colnames(mat), rownames(col_anno))
+    common_rows <- intersect(rownames(mat), rownames(row_anno))
+    mat <- mat[common_rows, common_cols, drop = FALSE]
+    col_anno <- col_anno[common_cols, , drop = FALSE]
+    row_anno <- row_anno[common_rows, , drop = FALSE]
+    
+    labels_col <- paste0(rownames(col_anno), "_", col_anno$gene)
+    
+    anno_colors <- list(Response = resp_colors, mech = mech_colors,
+                        gene = gene_pal, class = class_colors)
+    anno_colors$Response <- anno_colors$Response[intersect(names(anno_colors$Response), unique(col_anno$Response))]
+    anno_colors$mech     <- anno_colors$mech[intersect(names(anno_colors$mech), unique(col_anno$mech))]
+    anno_colors$gene     <- anno_colors$gene[intersect(names(anno_colors$gene), unique(col_anno$gene))]
+    anno_colors$class    <- anno_colors$class[intersect(names(anno_colors$class), unique(row_anno$class))]
+    
+    rle_gene <- rle(col_anno$gene)
+    gaps_col <- cumsum(rle_gene$lengths); gaps_col <- gaps_col[-length(gaps_col)]
+    
+    rle_class <- rle(row_anno$class)
+    gaps_row <- cumsum(rle_class$lengths); gaps_row <- gaps_row[-length(gaps_row)]
+    
+    p <- pheatmap(mat, cluster_rows = FALSE, cluster_cols = FALSE,
+                  annotation_row = row_anno, annotation_col = col_anno,
+                  annotation_colors = anno_colors,
+                  gaps_row = gaps_row, gaps_col = gaps_col,
+                  color = c(empty_col, used_col),
+                  cellwidth = cellwidth, cellheight = cellheight,
+                  fontsize_row = fontsize, fontsize_col = fontsize,
+                  border_color = "white", legend = FALSE,
+                  show_rownames = TRUE, show_colnames = TRUE,
+                  labels_col = labels_col, angle_col = 90)
+    p <- remove_anno_border(p)
+    
+    message(stage, " | ", tag, "patients: ", ncol(mat), " | drugs: ", nrow(mat),
+            " | classes: ", length(rle_class$values),
+            " | used=1: ", sum(mat == 1), " | total cells: ", length(mat))
+    list(plot = p, mat = mat, col_anno = col_anno, row_anno = row_anno)
+  }
+  
+  res <- switch(therapy,
+                all      = list(combined = draw_hm(c(tar_d, conv_d), tag = "combined | ")),
+                targeted = list(targeted = draw_hm(tar_d, tag = "targeted | ")),
+                conv     = list(conv    = draw_hm(conv_d, tag = "conv | ")),
+                split    = list(targeted = draw_hm(tar_d, tag = "targeted | "),
+                                conv    = draw_hm(conv_d, tag = "conv | ")))
+  res
+}
+
+res_split <- plot_patient_heatmap("Max response",
+                                  cellwidth = 11,cellheight = 13)
+res_split$targeted$plot
+res_split$conv$plot
+res_split$targeted$mat
+res_split$conv$mat
