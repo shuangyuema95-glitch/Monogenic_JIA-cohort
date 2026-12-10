@@ -1680,15 +1680,16 @@ plot_patient_heatmap <- function(stage = "Max response",
   conv_d <- dc %>% filter(!class %in% target_short) %>%
     mutate(o = match(class, class_order)) %>% arrange(o, drug) %>% distinct(drug) %>% pull(drug)
   
-  pat_lv <- meta %>%
-    mutate(gene = factor(gene, levels = intersect(gene_order, unique(gene))),
-           num_id = suppressWarnings(as.numeric(gsub("\\D", "", Number)))) %>%
-    arrange(gene, num_id, Number) %>% pull(Number)
-  
   gene_pw <- meta %>% distinct(gene, pathway)
   gene_pal <- setNames(pathway_col[gene_pw$pathway], gene_pw$gene)
   
   draw_hm <- function(drug_lv, tag = "") {
+    used_pat <- unique(lm$Number[lm$drug %in% drug_lv])
+    pat_lv <- meta %>% filter(Number %in% used_pat) %>%
+      mutate(gene = factor(gene, levels = intersect(gene_order, unique(gene))),
+             num_id = suppressWarnings(as.numeric(gsub("\\D", "", Number)))) %>%
+      arrange(gene, num_id, Number) %>% pull(Number)
+    
     mat <- matrix(0L, nrow = length(drug_lv), ncol = length(pat_lv),
                   dimnames = list(drug_lv, pat_lv))
     for (i in seq_len(nrow(lm))) if (lm$drug[i] %in% drug_lv) {
@@ -1751,7 +1752,7 @@ plot_patient_heatmap <- function(stage = "Max response",
 }
 
 res_split <- plot_patient_heatmap("Max response",
-                                  cellwidth = 11, cellheight = 13)
+                                  cellwidth =11.5, cellheight =13.9)
 res_split$targeted$plot
 res_split$conv$plot
 res_split$targeted$mat
