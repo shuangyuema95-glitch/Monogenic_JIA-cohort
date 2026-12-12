@@ -1048,7 +1048,6 @@ plot_lab_trajectory <- function(lab_path, treat_path, clin_path,
        drug_dict = drug_dict, selected = pts)
 }
 
-# branch A plot
 resA <- plot_lab_trajectory(
   lab_path = lab_path, treat_path = treat_path, clin_path = clin_path,
   markers = markers, pts = branchA,
@@ -1057,7 +1056,6 @@ resA <- plot_lab_trajectory(
   x_angle = 45, x_hjust = 1, ncol_combine = 3)
 resA$annot; resA$drug_wide; resA$combine
 
-# branch B plot (skipped if empty)
 if (length(branchB) > 0) {
   resB <- plot_lab_trajectory(
     lab_path = lab_path, treat_path = treat_path, clin_path = clin_path,
@@ -1067,3 +1065,10 @@ if (length(branchB) > 0) {
     x_angle = 45, x_hjust = 1, ncol_combine = 3)
   resB$annot; resB$drug_wide; resB$combine
 } else message("branch B empty under B1/B2 rules; check pat_df above")
+
+
+library(patchwork)
+sel_p <- c("P1", "P23", "P8", "P20")
+resA_row <- wrap_plots(resA$plots[sel_p], ncol = 4, guides = "collect") &
+  theme(plot.margin = margin(2, 2, 2, 2))
+resA_row
