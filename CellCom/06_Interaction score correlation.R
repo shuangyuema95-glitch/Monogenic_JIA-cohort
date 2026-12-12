@@ -1,4 +1,4 @@
-suppressPackageStartupMessages({library(Seurat); library(Matrix); library(ggplot2); library(dplyr); library(patchwork)})
+suppressPackageStartupMessages({library(Seurat); library(data.table); library(Matrix); library(ggplot2); library(dplyr); library(patchwork)})
 setwd("E:\\Cohort PPT\\JIA\\code")
 pbmc1 <- readRDS("pbmc1.RDS")
 
