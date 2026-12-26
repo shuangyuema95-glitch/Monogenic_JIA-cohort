@@ -7,13 +7,23 @@
 library(ggplot2)
 library(openxlsx)
 treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx")
+# eff <- treat$Effective.Medications.During.Treatment
+# all_effdrugs <- c()
+# for(i in 1:length(eff)){
+#   all_effdrugs <- c(all_effdrugs, trimws(unlist(strsplit(eff[i], split = ","))))
+# }
+# all_effdrugs <- all_effdrugs[!all_effdrugs %in% "no"]
+# sort(round(table(all_effdrugs)/(sum(table(all_effdrugs))),3),decreasing = T)
+
 eff <- treat$Effective.Medications.During.Treatment
 all_effdrugs <- c()
-for(i in 1:length(eff)){
-  all_effdrugs <- c(all_effdrugs, trimws(unlist(strsplit(eff[i], split = ","))))
+for (i in seq_along(eff)) {
+  parts <- trimws(gsub("&#10;|[\r\n]", "", unlist(strsplit(eff[i], ","))))
+  all_effdrugs <- c(all_effdrugs, parts)
 }
-all_effdrugs <- all_effdrugs[!all_effdrugs %in% "no"]
-sort(round(table(all_effdrugs)/(sum(table(all_effdrugs))),3),decreasing = T)
+all_effdrugs <- all_effdrugs[!all_effdrugs %in% c("no", "")]
+sort(round(table(all_effdrugs) / sum(table(all_effdrugs)), 3), decreasing = TRUE)
+
 
 
 drug_class <- list("Antibiotics" = c("Penicillin", "Cephalosporins", "Carbapenems", "Macrolides", "Quinolones", "Glycopeptides"),
@@ -129,6 +139,7 @@ res$horizontal
 res$pie           
 res$facet_v       
 res$facet_h
+View(eff_tab)
 
 ####check
 library(openxlsx)
@@ -185,175 +196,17 @@ print(cls, digits = 12, row.names = FALSE)
 View(tab)
 View(cls)
 
-
-#####(2)使用有效药物列 区分基因 区分阶段 热图 和 bubble plot
-library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
-
-treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
-metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
-colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
-
-stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
-pathway_order <- c("Inflammasome", "NFKB", "Interferon regulation", "Immune metabolism", "IECD", "Uncategoried")
-gene_order <- c("NOD2", "TNFAIP3", "LPIN2", "NLRP3", "PSTPIP1", "MVK", "ADA2", "ELF4",
-                "LACC1", "RAC2", "TNFRSF1A", "XIAP", "COPA", "SOCS1", "UNC93B1")
-group_opts <- c("pathway", "gene")
-invalid_drug <- c("unused", "no", "unknown", "yes", "")
-
-drug_class <- list(
-  "Antibiotics" = c("Penicillin", "Cephalosporins", "Carbapenems", "Macrolides", "Quinolones", "Glycopeptides"),
-  "NSAIDs" = c("Ibuprofen", "Naproxen", "Diclofenac", "Indomethacin", "Celecoxib"),
-  "Glucocorticoids" = c("Prednisolone", "Methylprednisolone", "Dexamethasone"),
-  "csDMARDs" = c("Methotrexate (MTX)", "Sulfasalazine", "Cyclosporine", "Azathioprine", "Cyclophosphamide", "Hydroxychloroquine (HCQ)", "Mycophenolate mofetil (MMF)"),
-  "Anti-TNF" = c("Etanercept", "Adalimumab", "Infliximab", "Golimumab"),
-  "Anti-IL-1" = c("Anakinra", "Canakinumab", "Firsekibart"),
-  "Anti-IL-6" = c("Tocilizumab"),
-  "B-cell" = c("Rituximab", "Belimumab"),
-  "JAKi" = c("Tofacitinib", "Baricitinib", "Ruxolitinib", "Upadacitinib"),
-  "Colchicine" = "Colchicine",
-  "Immunomodulators" = "Thalidomide",
-  "Others" = c("Intravenous immunoglobulin", "Growth hormone", "Vitamin D", "Furosemide", "Plasma exchange", "Antibiotics"))
-map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE),
-                     class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
-map_df$key <- tolower(trimws(map_df$drug))
-
-class_levels <- c("Glucocorticoids", "csDMARDs", "Anti-TNF", "Anti-IL-1", "Anti-IL-6",
-                  "Others", "Colchicine", "Immunomodulators", "JAKi", "B-cell", "Antibiotics", "NSAIDs")
-
-eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
-
-d <- treat
-d$Number <- trimws(as.character(d$Number))
-for (v in c("pathway", "gene")) d[[v]] <- metainfo[[v]][match(d$Number, metainfo$ID)]
-d$gene <- toupper(trimws(as.character(d$gene)))
-d <- d[d$Stage %in% stages, ]
-d$Stage <- factor(d$Stage, levels = stages)
-
-rows <- list()
-for (i in seq_len(nrow(d))) {
-  eff <- d[[eff_col]][i]
-  if (is.na(eff) || trimws(as.character(eff)) %in% invalid_drug) next
-  for (pt in strsplit(as.character(eff), ",|、|;|；|\n")[[1]]) {
-    drug <- trimws(pt)
-    if (drug == "" || tolower(drug) %in% tolower(invalid_drug)) next
-    hit <- map_df[tolower(drug) == map_df$key, ]
-    cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
-    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i],
-                                           pathway = d$pathway[i], gene = d$gene[i], drug = drug, class = cls, stringsAsFactors = FALSE)
-  }
-}
-long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
-
-agg_eff <- function(group) {
-  group <- match.arg(group, group_opts)
-  x <- long
-  x$grp <- x[[group]]
-  x %>% count(Stage, pathway, grp, drug, class, name = "n") %>%
-    group_by(Stage, grp) %>% mutate(prop = n / sum(n)) %>% ungroup()
-}
-
-grp_levels <- function(agg, group) {
-  if (group == "pathway") return(intersect(pathway_order, unique(agg$pathway)))
-  intersect(gene_order, unique(agg$grp))
-}
-
-drug_levels <- function(agg) {
-  agg %>% group_by(drug) %>% summarise(t = sum(n), .groups = "drop") %>%
-    arrange(desc(t)) %>% pull(drug)
-}
-
-prep_stage <- function(agg, s, group) {
-  a <- agg %>% filter(Stage == s)
-  present <- intersect(class_levels, unique(a$class))
-  lv <- grp_levels(agg, group); dl <- drug_levels(agg)
-  a$grp <- factor(a$grp, levels = intersect(lv, unique(a$grp)))
-  a$drug <- factor(a$drug, levels = rev(dl))
-  a$class <- factor(a$class, levels = present)
-  a
-}
-
-theme_base <- function() {
-  theme_classic() + theme(
-    panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
-    panel.spacing.y = unit(0.35, "lines"),
-    strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
-    strip.text = element_text(color = "black", size = 8, face = "bold"),
-    axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 7),
-    axis.text.y = element_text(color = "black", size = 7),
-    axis.ticks = element_line(color = "black"),
-    axis.line = element_line(color = "black"),
-    legend.position = "top",
-    plot.title = element_text(color = "black", size = 9))
-}
-
-plot_bubble_by_stage <- function(group = "gene", point_col = "#6699CC", size_range = c(3, 9)) {
-  agg <- agg_eff(group)
-  n_breaks <- sort(unique(agg$n))
-  out <- lapply(stages, function(s) {
-    a <- prep_stage(agg, s, group)
-    ggplot(a, aes(x = grp, y = drug, size = n)) +
-      geom_point(shape = 21, fill = point_col, color = "black", alpha = 0.9, stroke = 0.4) +
-      scale_size_continuous(name = "No. of patients", range = size_range, breaks = n_breaks) +
-      facet_grid(class ~ ., scales = "free_y", space = "free_y", drop = TRUE) +
-      labs(x = NULL, y = NULL, title = s) +
-      theme_base()
-  })
-  names(out) <- stages
-  out$combined <- wrap_plots(out[stages], nrow = 1)
-  out
-}
-
-plot_heatmap_by_stage <- function(group = "gene", value = c("n", "prop"),
-                                  low_col = "#EAF2F9", high_col = "#6699CC") {
-  value <- match.arg(value)
-  agg <- agg_eff(group)
-  fill_lab <- if (value == "n") "No. of patients" else "Proportion within group"
-  out <- lapply(stages, function(s) {
-    a <- agg %>% filter(Stage == s)
-    present <- intersect(class_levels, unique(a$class))
-    lv <- grp_levels(agg, group); dl <- drug_levels(agg)
-    a$grp <- factor(a$grp, levels = rev(intersect(lv, unique(a$grp))))
-    a$drug <- factor(a$drug, levels = dl)
-    a$class <- factor(a$class, levels = present)
-    lab <- if (value == "n") a$n else paste0(round(a$prop * 100, 1), "%")
-    ggplot(a, aes(x = drug, y = grp, fill = .data[[value]])) +
-      geom_tile(color = "white", linewidth = 0.4) +
-      geom_text(aes(label = lab), size = 2, color = "black") +
-      scale_fill_gradient(low = low_col, high = high_col, name = fill_lab) +
-      facet_grid(. ~ class, scales = "free_x", space = "free_x", drop = TRUE) +
-      labs(x = NULL, y = NULL, title = s) +
-      theme_base()
-  })
-  names(out) <- stages
-  out$combined <- wrap_plots(out[stages], nrow = 1)
-  out
-}
-
-bubble_gene <- plot_bubble_by_stage("gene", point_col = "#6699CC", size_range = c(3, 9))
-bubble_gene[["Max response"]]
-bubble_gene$combined
-
-hm_gene_n <- plot_heatmap_by_stage("gene", value = "n", low_col = "#F1BAAB", high_col = "#BB0021")
-hm_gene_n$`Maximum disease activity` | hm_gene_n$`Max response`
-hm_gene_n$`Max response`
-hm_gene_n$combined
-
-hm_gene_prop <- plot_heatmap_by_stage("gene", value = "prop", low_col = "#FFEFC1", high_col = "#BB0021")
-hm_gene_prop$`Max response`
-
-bubble_pathway <- plot_bubble_by_stage("pathway", point_col = "#6699CC")
-hm_pathway_n <- plot_heatmap_by_stage("pathway", value = "n", low_col = "#EAF2F9", high_col = "#6699CC")
-
-
-#####(3) revised as four stages, focused on effective drugs, grouped by different genes
-library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+#######1227 adding check data code for part (2) and (3)
+library(openxlsx); library(dplyr); library(ggplot2); library(patchwork)
 rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
+##### shared setup
 treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
-metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
-colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
-stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
+meta <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+colnames(treat) <- make.names(colnames(treat)); colnames(meta) <- make.names(colnames(meta))
+stages <- c("Before genetic diagnosis","Maximum disease activity","Max response","Last follow-up")
 gene_order <- c("NOD2","TNFAIP3","LPIN2","NLRP3","PSTPIP1","MVK","ADA2","ELF4","LACC1","RAC2","TNFRSF1A","XIAP","COPA","SOCS1","UNC93B1")
-invalid_drug <- c("unused","no","unknown","yes","")
+pathway_order <- c("Inflammasome","NFKB","Interferon regulation","Immune metabolism","IECD","Uncategoried")
+invalid <- c("unused","no","unknown","yes","")
 drug_class <- list(
   "Glucocorticoids" = c("Prednisone","Prednisolone","Methylprednisolone","Dexamethasone","Hydrocortisone"),
   "csDMARDs" = c("Methotrexate (MTX)","Sulfasalazine","Cyclosporine","Azathioprine","Cyclophosphamide","Hydroxychloroquine (HCQ)","Mycophenolate mofetil (MMF)"),
@@ -369,35 +222,39 @@ drug_class <- list(
   "Antibiotic agents" = c("Penicillin","Cephalosporins","Carbapenems","Macrolides","Quinolones","Glycopeptides"))
 map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE), class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
 map_df$key <- tolower(trimws(map_df$drug))
-class_levels <- c("Glucocorticoids","csDMARDs","Anti-TNF","Anti-IL-1","Anti-IL-6","Others",
-                  "Colchicine","Immunomodulators","JAKi","B-cell targeted therapy")
+class_levels <- names(drug_class)
 tar_cls <- c("Anti-TNF","Anti-IL-1","Anti-IL-6","JAKi","B-cell targeted therapy")
+
+##### parse effective drugs, clean before split
 eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
 d <- treat[treat$Stage %in% stages, ]
 d$Number <- trimws(as.character(d$Number))
-d$gene <- toupper(trimws(as.character(metainfo$gene)[match(d$Number, metainfo$ID)]))
-rows <- list(); bad <- character(0)
+d$gene <- toupper(trimws(meta$gene[match(d$Number, meta$ID)]))
+d$pathway <- meta$pathway[match(d$Number, meta$ID)]
+d$raw_eff <- gsub("&#10;|[\r\n]", "", d[[eff_col]])
+d$raw_eff <- gsub(";", ",", d$raw_eff, fixed = TRUE)
+rows <- list(); bad <- character(0); seen <- character(0)
 for (i in seq_len(nrow(d))) {
-  v <- d[[eff_col]][i]
-  if (is.na(v) || trimws(as.character(v)) %in% invalid_drug) next
-  for (pt in strsplit(as.character(v), ",|、|;|；|\n")[[1]]) {
+  v <- d$raw_eff[i]
+  if (is.na(v) || trimws(v) %in% invalid) next
+  for (pt in strsplit(v, ",|、")[[1]]) {
     dg <- trimws(pt)
-    if (dg == "" || tolower(dg) %in% invalid_drug) next
+    if (dg == "" || tolower(dg) %in% invalid) next
+    key <- paste(d$Number[i], d$Stage[i], dg, sep = "|")
+    if (key %in% seen) next
+    seen <- c(seen, key)
     hit <- map_df[tolower(dg) == map_df$key, ]
     if (nrow(hit) == 0) bad <- c(bad, dg)
     cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
-    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], gene = d$gene[i], drug = dg, class = cls, stringsAsFactors = FALSE)
+    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], pathway = d$pathway[i], gene = d$gene[i], drug = dg, class = cls, stringsAsFactors = FALSE)
   }
 }
-long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
-agg <- long %>% count(gene, drug, class, name = "n") %>% group_by(gene) %>%
-  mutate(denom = sum(n), prop = n / denom, lab = paste0(rh(prop * 100, 1), "%")) %>% ungroup()
-drug_lv <- agg %>% group_by(drug) %>% summarise(t = sum(n), .groups = "drop") %>% arrange(desc(t)) %>% pull(drug)
-gene_lv <- rev(intersect(gene_order, unique(agg$gene)))
-prop_lim <- range(rh(agg$prop * 100, 1) / 100)
+long <- do.call(rbind, rows)
+long$Stage <- factor(long$Stage, levels = stages)
+
 theme_hm <- function() {
   theme_classic() + theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
-                          panel.spacing.x = unit(0.2, "lines"),
+                          panel.spacing = unit(0.2, "lines"),
                           strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
                           strip.text = element_text(color = "black", size = 8, face = "bold"),
                           axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 6),
@@ -405,86 +262,527 @@ theme_hm <- function() {
                           axis.ticks = element_line(color = "black"), axis.line = element_line(color = "black"),
                           legend.position = "top", plot.title = element_text(color = "black", size = 9))
 }
-heat_sub <- function(cls, title, low = "#FFEFC1", high = "#BB0021") {
-  a <- agg %>% filter(class %in% cls) %>%
-    mutate(gene = factor(gene, levels = gene_lv), drug = factor(drug, levels = drug_lv),
-           class = factor(class, levels = intersect(class_levels, unique(class))))
-  ggplot(a, aes(drug, gene, fill = prop)) +
+
+##### (2) per-stage heatmaps, count and proportion
+stage_hm <- function(value = c("n","prop"), grp = c("gene","pathway"), low = "#F1BAAB", high = "#BB0021") {
+  value <- match.arg(value); grp <- match.arg(grp)
+  x <- long; x$grp <- x[[grp]]
+  agg <- x %>% dplyr::count(Stage, grp, drug, class, name = "n") %>% dplyr::group_by(Stage, grp) %>%
+    dplyr::mutate(prop = n / sum(n), lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%")) %>% dplyr::ungroup()
+  g_levels <- if (grp == "gene") rev(intersect(gene_order, unique(agg$grp))) else rev(intersect(pathway_order, unique(agg$grp)))
+  d_levels <- agg %>% dplyr::group_by(drug) %>% dplyr::summarise(t = sum(n), .groups = "drop") %>% dplyr::arrange(desc(t)) %>% dplyr::pull(drug)
+  out <- lapply(stages, function(s) {
+    a <- agg %>% dplyr::filter(Stage == s)
+    a <- a %>% dplyr::mutate(grp = factor(grp, levels = g_levels), drug = factor(drug, levels = d_levels),
+                             class = factor(class, levels = intersect(class_levels, unique(class))))
+    fill_lab <- if (value == "n") "No. of patients" else "Within-group proportion"
+    ggplot(a, aes(drug, grp, fill = .data[[value]])) +
+      geom_tile(color = "white", linewidth = 0.4) +
+      geom_text(aes(label = lab), size = 2, color = "black") +
+      scale_fill_gradient(low = low, high = high, name = fill_lab) +
+      facet_grid(. ~ class, scales = "free_x", space = "free_x") +
+      labs(x = NULL, y = NULL, title = s) + theme_hm()
+  })
+  names(out) <- stages
+  out$combined <- wrap_plots(out[stages], nrow = 1)
+  out
+}
+stage_gene_n <- stage_hm("n", "gene")
+stage_gene_p <- stage_hm("prop", "gene")
+stage_gene_p$`Max response`
+stage_gene_n$`Max response`
+
+##### (2) check
+stage_sum <- long %>% dplyr::count(Stage, name = "entries")
+stage_drug <- long %>% dplyr::count(Stage, gene, class, drug, name = "n") %>% dplyr::group_by(Stage, gene) %>%
+  dplyr::mutate(denom = sum(n), pct = rh(n / denom * 100, 2)) %>% dplyr::ungroup() %>% dplyr::arrange(Stage, gene, class, desc(n))
+print(as.data.frame(stage_sum), row.names = FALSE)
+print(as.data.frame(stage_drug), row.names = FALSE)
+
+##### (3) pooled four-stage heatmaps, separate denominators for targeted and non-targeted
+long$target_group <- ifelse(long$class %in% tar_cls, "Targeted agents", "Non-targeted agents")
+agg3 <- long %>% dplyr::count(gene, target_group, drug, class, name = "n") %>% dplyr::group_by(gene, target_group) %>%
+  dplyr::mutate(denom = sum(n), prop = n / denom) %>% dplyr::ungroup()
+gene_lv <- rev(intersect(gene_order, unique(agg3$gene)))
+drug_lv <- agg3 %>% dplyr::group_by(drug) %>% dplyr::summarise(t = sum(n), .groups = "drop") %>% dplyr::arrange(desc(t)) %>% dplyr::pull(drug)
+pool_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", high = "#BB0021") {
+  value <- match.arg(value)
+  a <- agg3 %>% dplyr::filter(class %in% cls) %>%
+    dplyr::mutate(gene = factor(gene, levels = gene_lv), drug = factor(drug, levels = drug_lv),
+                  class = factor(class, levels = intersect(class_levels, unique(class))),
+                  lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+  lim <- if (value == "n") c(0, max(agg3$n)) else c(0, 1)
+  fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
+  ggplot(a, aes(drug, gene, fill = .data[[value]])) +
     geom_tile(color = "white", linewidth = 0.4) +
     geom_text(aes(label = lab), size = 2, color = "black") +
-    scale_fill_gradient(low = low, high = high, limits = prop_lim, name = "Share of entries") +
-    facet_grid(. ~ class, scales = "free_x", space = "free_x", drop = TRUE) +
+    scale_fill_gradient(low = low, high = high, limits = lim, name = fill_lab) +
+    facet_grid(. ~ class, scales = "free_x", space = "free_x") +
     labs(x = NULL, y = NULL, title = title) + theme_hm()
 }
-p_non <- heat_sub(setdiff(class_levels, tar_cls), "Non-targeted agents")
-p_tar <- heat_sub(tar_cls, "Targeted agents")
-p_both <- p_non / p_tar + plot_layout(heights = c(1, 0.75))
-cls_sum <- long %>% count(class, name = "n") %>% mutate(denom = sum(n), frac = paste0(n, "/", denom),
-                                                        pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
-print(bad)
-print(nrow(long), digits = 12)
-print(as.data.frame(cls_sum), digits = 12, row.names = FALSE)
-p_non
-p_tar
-p_both
+non_cls <- setdiff(class_levels, tar_cls)
+p_non_n <- pool_hm("n", non_cls, "Non-targeted agents")
+p_tar_n <- pool_hm("n", tar_cls, "Targeted agents")
+p_non_p <- pool_hm("prop", non_cls, "Non-targeted agents")
+p_tar_p <- pool_hm("prop", tar_cls, "Targeted agents")
+p_count <- p_non_n / p_tar_n + plot_layout(heights = c(1, 0.75))
+p_prop <- p_non_p / p_tar_p + plot_layout(heights = c(1, 0.75))
+
+p_prop
+p_count
+
+##### (3) check
+tot <- nrow(long)
+gene_tab <- long %>% dplyr::count(gene, name = "entries")
+class_tab <- long %>% dplyr::count(class, name = "n") %>% dplyr::mutate(denom = tot, frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::arrange(desc(n))
+drug_all <- long %>% dplyr::count(drug, class, name = "n") %>% dplyr::mutate(denom = tot, frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::arrange(desc(n))
+drug_tab <- long %>% dplyr::count(gene, target_group, class, drug, name = "n") %>% dplyr::group_by(gene, target_group) %>%
+  dplyr::mutate(denom = sum(n), frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::ungroup() %>% dplyr::arrange(gene, target_group, class, desc(n))
+print(tot)
+print(as.data.frame(gene_tab), row.names = FALSE)
+print(as.data.frame(class_tab), row.names = FALSE)
+print(as.data.frame(drug_all), row.names = FALSE)
+print(as.data.frame(drug_tab), row.names = FALSE)
 
 
-library(openxlsx); library(dplyr); library(tidyr)
+#####adding
+##### total using durgs  same method as (2) (four stages, seperately) and (3) (total 4 stages)
+library(openxlsx); library(dplyr); library(ggplot2); library(patchwork)
 rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
-treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
-metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
-colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
-stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
-invalid_drug <- c("unused","no","unknown","yes","")
-drug_class <- list(
-  "Glucocorticoids" = c("Prednisone","Prednisolone","Methylprednisolone","Dexamethasone","Hydrocortisone"),
-  "csDMARDs" = c("Methotrexate (MTX)","Sulfasalazine","Cyclosporine","Azathioprine","Cyclophosphamide","Hydroxychloroquine (HCQ)","Mycophenolate mofetil (MMF)"),
-  "Anti-TNF" = c("Etanercept","Adalimumab","Infliximab","Golimumab"),
-  "Anti-IL-1" = c("Anakinra","Canakinumab","Firsekibart"),
-  "Anti-IL-6" = "Tocilizumab",
-  "Others" = c("Intravenous immunoglobulin","Growth hormone","Vitamin D","Furosemide","Plasma exchange","Antibiotics"),
-  "Colchicine" = "Colchicine",
-  "Immunomodulators" = "Thalidomide",
-  "JAKi" = c("Tofacitinib","Baricitinib","Ruxolitinib","Upadacitinib"),
-  "B-cell targeted therapy" = c("Rituximab","Belimumab"),
-  "NSAIDs" = c("Ibuprofen","Naproxen","Diclofenac","Indomethacin","Celecoxib"),
-  "Antibiotic agents" = c("Penicillin","Cephalosporins","Carbapenems","Macrolides","Quinolones","Glycopeptides"))
-map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE), class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
-map_df$key <- tolower(trimws(map_df$drug))
-eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
+
+##### shared setup
+treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx")
+meta <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+colnames(meta) <- make.names(colnames(meta))
+stages <- c("Before genetic diagnosis","Maximum disease activity","Max response","Last follow-up")
+gene_order <- c("NOD2","TNFAIP3","LPIN2","NLRP3","PSTPIP1","MVK","ADA2","ELF4","LACC1","RAC2","TNFRSF1A","XIAP","COPA","SOCS1","UNC93B1")
+cat_idx <- 5:17
+cat_cls <- c("Antibiotic agents","NSAIDs","Glucocorticoids","csDMARDs","Anti-TNF","Anti-IL-1","Anti-IL-6","B-cell targeted therapy","JAKi","Others","Colchicine","Others","Immunomodulators")
+yes_idx <- c(14, 15)
+yes_drug <- c("Intravenous immunoglobulin","Colchicine")
+placeholder <- "other drugs' and add it on line 19"
+invalid <- c("unused","unknown","no","")
+class_levels <- c("Glucocorticoids","csDMARDs","Anti-TNF","Anti-IL-1","Anti-IL-6","Others","Colchicine","Immunomodulators","JAKi","B-cell targeted therapy","NSAIDs","Antibiotic agents")
+tar_cls <- c("Anti-TNF","Anti-IL-1","Anti-IL-6","JAKi","B-cell targeted therapy")
+non_cls <- setdiff(class_levels, tar_cls)
+
+##### parse structured drug columns by position
 d <- treat[treat$Stage %in% stages, ]
 d$Number <- trimws(as.character(d$Number))
-d$gene <- toupper(trimws(as.character(metainfo$gene)[match(d$Number, metainfo$ID)]))
-rows <- list(); bad <- character(0)
+d$gene <- toupper(trimws(meta$gene[match(d$Number, meta$ID)]))
+rows <- list(); seen <- character(0)
 for (i in seq_len(nrow(d))) {
-  v <- d[[eff_col]][i]
-  if (is.na(v) || trimws(as.character(v)) %in% invalid_drug) next
-  for (pt in strsplit(as.character(v), ",|、|;|；|\n")[[1]]) {
-    dg <- trimws(pt)
-    if (dg == "" || tolower(dg) %in% invalid_drug) next
-    hit <- map_df[tolower(dg) == map_df$key, ]
-    if (nrow(hit) == 0) bad <- c(bad, dg)
-    cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
-    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], gene = d$gene[i], drug = dg, class = cls, stringsAsFactors = FALSE)
+  for (jj in seq_along(cat_idx)) {
+    j <- cat_idx[jj]
+    v <- d[[j]][i]
+    if (is.null(v) || length(v) == 0 || is.na(v)) next
+    v <- trimws(as.character(v))
+    if (j %in% yes_idx) {
+      if (v != "yes") next
+      dg <- yes_drug[match(j, yes_idx)]
+    } else {
+      if (v %in% invalid || v == placeholder) next
+      dg <- v
+    }
+    key <- paste(d$Number[i], d$Stage[i], dg, sep = "|")
+    if (key %in% seen) next
+    seen <- c(seen, key)
+    rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], gene = d$gene[i], drug = dg, class = cat_cls[jj], stringsAsFactors = FALSE)
   }
 }
-long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
-tot <- nrow(long)
-drug_tab <- long %>% count(gene, drug, class, name = "n") %>% group_by(gene) %>%
-  mutate(denom = sum(n), frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% ungroup() %>%
-  select(gene, class, drug, n, denom, frac, pct_raw, pct) %>% arrange(gene, class, desc(n))
-class_tab <- long %>% count(class, name = "n") %>% mutate(denom = sum(n), frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
-drug_all <- long %>% count(drug, class, name = "n") %>% mutate(denom = tot, frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
-gene_tab <- long %>% count(gene, name = "entries")
-print(bad)
-print(tot, digits = 12)
-print(as.data.frame(gene_tab), row.names = FALSE)#sum(gene_tab$entries)  116  whole entries
-print(as.data.frame(class_tab), digits = 12, row.names = FALSE)# sum(class_tab$n) 116 3A pie
-print(as.data.frame(drug_all), digits = 12, row.names = FALSE)#3A bar
-print(as.data.frame(drug_tab), digits = 12, row.names = FALSE)# sum(drug_tab$n) 116 3B
+use_long <- do.call(rbind, rows)
+use_long$target_group <- ifelse(use_long$class %in% tar_cls, "Targeted agents", "Non-targeted agents")
+
+theme_hm <- function() {
+  theme_classic() + theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+                          panel.spacing = unit(0.2, "lines"),
+                          strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
+                          strip.text = element_text(color = "black", size = 8, face = "bold"),
+                          axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 6),
+                          axis.text.y = element_text(color = "black", size = 7),
+                          axis.ticks = element_line(color = "black"), axis.line = element_line(color = "black"),
+                          legend.position = "top", plot.title = element_text(color = "black", size = 9))
+}
+
+##### pooled heatmaps across four stages, separate denominators
+use_agg <- use_long %>% dplyr::count(gene, target_group, drug, class, name = "n") %>% dplyr::group_by(gene, target_group) %>%
+  dplyr::mutate(denom = sum(n), prop = n / denom) %>% dplyr::ungroup()
+use_gene_lv <- rev(intersect(gene_order, unique(use_agg$gene)))
+use_drug_lv <- use_agg %>% dplyr::group_by(drug) %>% dplyr::summarise(t = sum(n), .groups = "drop") %>% dplyr::arrange(desc(t)) %>% dplyr::pull(drug)
+use_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", high = "#BB0021") {
+  value <- match.arg(value)
+  a <- use_agg %>% dplyr::filter(class %in% cls) %>%
+    dplyr::mutate(gene = factor(gene, levels = use_gene_lv), drug = factor(drug, levels = use_drug_lv),
+                  class = factor(class, levels = intersect(class_levels, unique(class))),
+                  lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+  lim <- if (value == "n") c(0, max(use_agg$n)) else c(0, 1)
+  fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
+  ggplot(a, aes(drug, gene, fill = .data[[value]])) +
+    geom_tile(color = "white", linewidth = 0.4) +
+    geom_text(aes(label = lab), size = 2, color = "black") +
+    scale_fill_gradient(low = low, high = high, limits = lim, name = fill_lab) +
+    facet_grid(. ~ class, scales = "free_x", space = "free_x") +
+    labs(x = NULL, y = NULL, title = title) + theme_hm()
+}
+use_non_n <- use_hm("n", non_cls, "Non-targeted agents")
+use_non_p <- use_hm("prop", non_cls, "Non-targeted agents")
+use_tar_n <- use_hm("n", tar_cls, "Targeted agents")
+use_tar_p <- use_hm("prop", tar_cls, "Targeted agents")
+
+##### pooled check
+use_tot <- nrow(use_long)
+use_gene_tab <- use_long %>% dplyr::count(gene, name = "entries")
+use_class_tab <- use_long %>% dplyr::count(class, name = "n") %>% dplyr::mutate(denom = use_tot, frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::arrange(desc(n))
+use_drug_tab <- use_agg %>% dplyr::mutate(frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::arrange(gene, target_group, class, desc(n))
+print(use_tot)
+print(as.data.frame(use_gene_tab), row.names = FALSE)
+print(as.data.frame(use_class_tab), row.names = FALSE)
+print(as.data.frame(use_drug_tab), row.names = FALSE)
+
+##### stage heatmaps, per-stage independent denominators
+use_stage_agg <- use_long %>% dplyr::mutate(Stage = factor(Stage, levels = stages)) %>%
+  dplyr::count(Stage, gene, target_group, drug, class, name = "n") %>%
+  dplyr::group_by(Stage, gene, target_group) %>% dplyr::mutate(denom = sum(n), prop = n / denom) %>% dplyr::ungroup()
+use_stage_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", high = "#BB0021") {
+  value <- match.arg(value)
+  base <- use_stage_agg %>% dplyr::filter(class %in% cls)
+  dl <- base %>% dplyr::group_by(drug) %>% dplyr::summarise(t = sum(n), .groups = "drop") %>% dplyr::arrange(desc(t)) %>% dplyr::pull(drug)
+  out <- lapply(stages, function(s) {
+    a <- base %>% dplyr::filter(Stage == s)
+    if (nrow(a) == 0) return(ggplot() + theme_void())
+    a <- a %>% dplyr::mutate(gene = factor(gene, levels = rev(intersect(use_gene_lv, unique(gene)))),
+                             drug = factor(drug, levels = intersect(dl, unique(drug))),
+                             class = factor(class, levels = intersect(class_levels, unique(class))),
+                             lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+    lim <- if (value == "n") c(0, max(base$n)) else c(0, 1)
+    fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
+    ggplot(a, aes(drug, gene, fill = .data[[value]])) +
+      geom_tile(color = "white", linewidth = 0.4) +
+      geom_text(aes(label = lab), size = 2, color = "black") +
+      scale_fill_gradient(low = low, high = high, limits = lim, name = fill_lab) +
+      facet_grid(. ~ class, scales = "free_x", space = "free_x") +
+      labs(x = NULL, y = NULL, title = paste(title, s, sep = " | ")) + theme_hm()
+  })
+  names(out) <- stages
+  out$combined <- wrap_plots(out[stages], nrow = 1)
+  out
+}
+use_stage_non_n <- use_stage_hm("n", non_cls, "Non-targeted")
+use_stage_non_p <- use_stage_hm("prop", non_cls, "Non-targeted")
+use_stage_tar_n <- use_stage_hm("n", tar_cls, "Targeted")
+use_stage_tar_p <- use_stage_hm("prop", tar_cls, "Targeted")
+use_stage_tar_p$`Max response`
+
+##### stage check
+use_stage_tot <- use_stage_agg %>% dplyr::count(Stage, name = "entries")
+use_stage_grp <- use_stage_agg %>% dplyr::count(Stage, target_group, name = "entries")
+use_stage_drug_tab <- use_stage_agg %>% dplyr::mutate(frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>%
+  dplyr::arrange(Stage, target_group, gene, class, desc(n))
+print(as.data.frame(use_stage_tot), row.names = FALSE)
+print(as.data.frame(use_stage_grp), row.names = FALSE)
+print(as.data.frame(use_stage_drug_tab), row.names = FALSE)
 
 
 
+
+
+
+#####(2)使用有效药物列 区分基因 区分阶段 热图 和 bubble plot
+# library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+# 
+# treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+# metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+# colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
+# 
+# stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
+# pathway_order <- c("Inflammasome", "NFKB", "Interferon regulation", "Immune metabolism", "IECD", "Uncategoried")
+# gene_order <- c("NOD2", "TNFAIP3", "LPIN2", "NLRP3", "PSTPIP1", "MVK", "ADA2", "ELF4",
+#                 "LACC1", "RAC2", "TNFRSF1A", "XIAP", "COPA", "SOCS1", "UNC93B1")
+# group_opts <- c("pathway", "gene")
+# invalid_drug <- c("unused", "no", "unknown", "yes", "")
+# 
+# drug_class <- list(
+#   "Antibiotics" = c("Penicillin", "Cephalosporins", "Carbapenems", "Macrolides", "Quinolones", "Glycopeptides"),
+#   "NSAIDs" = c("Ibuprofen", "Naproxen", "Diclofenac", "Indomethacin", "Celecoxib"),
+#   "Glucocorticoids" = c("Prednisolone", "Methylprednisolone", "Dexamethasone"),
+#   "csDMARDs" = c("Methotrexate (MTX)", "Sulfasalazine", "Cyclosporine", "Azathioprine", "Cyclophosphamide", "Hydroxychloroquine (HCQ)", "Mycophenolate mofetil (MMF)"),
+#   "Anti-TNF" = c("Etanercept", "Adalimumab", "Infliximab", "Golimumab"),
+#   "Anti-IL-1" = c("Anakinra", "Canakinumab", "Firsekibart"),
+#   "Anti-IL-6" = c("Tocilizumab"),
+#   "B-cell" = c("Rituximab", "Belimumab"),
+#   "JAKi" = c("Tofacitinib", "Baricitinib", "Ruxolitinib", "Upadacitinib"),
+#   "Colchicine" = "Colchicine",
+#   "Immunomodulators" = "Thalidomide",
+#   "Others" = c("Intravenous immunoglobulin", "Growth hormone", "Vitamin D", "Furosemide", "Plasma exchange", "Antibiotics"))
+# map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE),
+#                      class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
+# map_df$key <- tolower(trimws(map_df$drug))
+# 
+# class_levels <- c("Glucocorticoids", "csDMARDs", "Anti-TNF", "Anti-IL-1", "Anti-IL-6",
+#                   "Others", "Colchicine", "Immunomodulators", "JAKi", "B-cell", "Antibiotics", "NSAIDs")
+# 
+# eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
+# 
+# d <- treat
+# d$Number <- trimws(as.character(d$Number))
+# for (v in c("pathway", "gene")) d[[v]] <- metainfo[[v]][match(d$Number, metainfo$ID)]
+# d$gene <- toupper(trimws(as.character(d$gene)))
+# d <- d[d$Stage %in% stages, ]
+# d$Stage <- factor(d$Stage, levels = stages)
+# 
+# rows <- list()
+# for (i in seq_len(nrow(d))) {
+#   eff <- d[[eff_col]][i]
+#   if (is.na(eff) || trimws(as.character(eff)) %in% invalid_drug) next
+#   for (pt in strsplit(as.character(eff), ",|、|;|；|\n")[[1]]) {
+#     drug <- trimws(pt)
+#     if (drug == "" || tolower(drug) %in% tolower(invalid_drug)) next
+#     hit <- map_df[tolower(drug) == map_df$key, ]
+#     cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
+#     rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i],
+#                                            pathway = d$pathway[i], gene = d$gene[i], drug = drug, class = cls, stringsAsFactors = FALSE)
+#   }
+# }
+# long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
+# 
+# agg_eff <- function(group) {
+#   group <- match.arg(group, group_opts)
+#   x <- long
+#   x$grp <- x[[group]]
+#   x %>% count(Stage, pathway, grp, drug, class, name = "n") %>%
+#     group_by(Stage, grp) %>% mutate(prop = n / sum(n)) %>% ungroup()
+# }
+# 
+# grp_levels <- function(agg, group) {
+#   if (group == "pathway") return(intersect(pathway_order, unique(agg$pathway)))
+#   intersect(gene_order, unique(agg$grp))
+# }
+# 
+# drug_levels <- function(agg) {
+#   agg %>% group_by(drug) %>% summarise(t = sum(n), .groups = "drop") %>%
+#     arrange(desc(t)) %>% pull(drug)
+# }
+# 
+# prep_stage <- function(agg, s, group) {
+#   a <- agg %>% filter(Stage == s)
+#   present <- intersect(class_levels, unique(a$class))
+#   lv <- grp_levels(agg, group); dl <- drug_levels(agg)
+#   a$grp <- factor(a$grp, levels = intersect(lv, unique(a$grp)))
+#   a$drug <- factor(a$drug, levels = rev(dl))
+#   a$class <- factor(a$class, levels = present)
+#   a
+# }
+# 
+# theme_base <- function() {
+#   theme_classic() + theme(
+#     panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+#     panel.spacing.y = unit(0.35, "lines"),
+#     strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
+#     strip.text = element_text(color = "black", size = 8, face = "bold"),
+#     axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 7),
+#     axis.text.y = element_text(color = "black", size = 7),
+#     axis.ticks = element_line(color = "black"),
+#     axis.line = element_line(color = "black"),
+#     legend.position = "top",
+#     plot.title = element_text(color = "black", size = 9))
+# }
+# 
+# plot_bubble_by_stage <- function(group = "gene", point_col = "#6699CC", size_range = c(3, 9)) {
+#   agg <- agg_eff(group)
+#   n_breaks <- sort(unique(agg$n))
+#   out <- lapply(stages, function(s) {
+#     a <- prep_stage(agg, s, group)
+#     ggplot(a, aes(x = grp, y = drug, size = n)) +
+#       geom_point(shape = 21, fill = point_col, color = "black", alpha = 0.9, stroke = 0.4) +
+#       scale_size_continuous(name = "No. of patients", range = size_range, breaks = n_breaks) +
+#       facet_grid(class ~ ., scales = "free_y", space = "free_y", drop = TRUE) +
+#       labs(x = NULL, y = NULL, title = s) +
+#       theme_base()
+#   })
+#   names(out) <- stages
+#   out$combined <- wrap_plots(out[stages], nrow = 1)
+#   out
+# }
+# 
+# plot_heatmap_by_stage <- function(group = "gene", value = c("n", "prop"),
+#                                   low_col = "#EAF2F9", high_col = "#6699CC") {
+#   value <- match.arg(value)
+#   agg <- agg_eff(group)
+#   fill_lab <- if (value == "n") "No. of patients" else "Proportion within group"
+#   out <- lapply(stages, function(s) {
+#     a <- agg %>% filter(Stage == s)
+#     present <- intersect(class_levels, unique(a$class))
+#     lv <- grp_levels(agg, group); dl <- drug_levels(agg)
+#     a$grp <- factor(a$grp, levels = rev(intersect(lv, unique(a$grp))))
+#     a$drug <- factor(a$drug, levels = dl)
+#     a$class <- factor(a$class, levels = present)
+#     lab <- if (value == "n") a$n else paste0(round(a$prop * 100, 1), "%")
+#     ggplot(a, aes(x = drug, y = grp, fill = .data[[value]])) +
+#       geom_tile(color = "white", linewidth = 0.4) +
+#       geom_text(aes(label = lab), size = 2, color = "black") +
+#       scale_fill_gradient(low = low_col, high = high_col, name = fill_lab) +
+#       facet_grid(. ~ class, scales = "free_x", space = "free_x", drop = TRUE) +
+#       labs(x = NULL, y = NULL, title = s) +
+#       theme_base()
+#   })
+#   names(out) <- stages
+#   out$combined <- wrap_plots(out[stages], nrow = 1)
+#   out
+# }
+# 
+# bubble_gene <- plot_bubble_by_stage("gene", point_col = "#6699CC", size_range = c(3, 9))
+# bubble_gene[["Max response"]]
+# bubble_gene$combined
+# 
+# hm_gene_n <- plot_heatmap_by_stage("gene", value = "n", low_col = "#F1BAAB", high_col = "#BB0021")
+# hm_gene_n$`Maximum disease activity` | hm_gene_n$`Max response`
+# hm_gene_n$`Max response`
+# hm_gene_n$combined
+# 
+# hm_gene_prop <- plot_heatmap_by_stage("gene", value = "prop", low_col = "#FFEFC1", high_col = "#BB0021")
+# hm_gene_prop$`Max response`
+# 
+# bubble_pathway <- plot_bubble_by_stage("pathway", point_col = "#6699CC")
+# hm_pathway_n <- plot_heatmap_by_stage("pathway", value = "n", low_col = "#EAF2F9", high_col = "#6699CC")
+# 
+# 
+# #####(3) revised as four stages, focused on effective drugs, grouped by different genes
+# library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
+# rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
+# treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+# metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+# colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
+# stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
+# gene_order <- c("NOD2","TNFAIP3","LPIN2","NLRP3","PSTPIP1","MVK","ADA2","ELF4","LACC1","RAC2","TNFRSF1A","XIAP","COPA","SOCS1","UNC93B1")
+# invalid_drug <- c("unused","no","unknown","yes","")
+# drug_class <- list(
+#   "Glucocorticoids" = c("Prednisone","Prednisolone","Methylprednisolone","Dexamethasone","Hydrocortisone"),
+#   "csDMARDs" = c("Methotrexate (MTX)","Sulfasalazine","Cyclosporine","Azathioprine","Cyclophosphamide","Hydroxychloroquine (HCQ)","Mycophenolate mofetil (MMF)"),
+#   "Anti-TNF" = c("Etanercept","Adalimumab","Infliximab","Golimumab"),
+#   "Anti-IL-1" = c("Anakinra","Canakinumab","Firsekibart"),
+#   "Anti-IL-6" = "Tocilizumab",
+#   "Others" = c("Intravenous immunoglobulin","Growth hormone","Vitamin D","Furosemide","Plasma exchange","Antibiotics"),
+#   "Colchicine" = "Colchicine",
+#   "Immunomodulators" = "Thalidomide",
+#   "JAKi" = c("Tofacitinib","Baricitinib","Ruxolitinib","Upadacitinib"),
+#   "B-cell targeted therapy" = c("Rituximab","Belimumab"),
+#   "NSAIDs" = c("Ibuprofen","Naproxen","Diclofenac","Indomethacin","Celecoxib"),
+#   "Antibiotic agents" = c("Penicillin","Cephalosporins","Carbapenems","Macrolides","Quinolones","Glycopeptides"))
+# map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE), class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
+# map_df$key <- tolower(trimws(map_df$drug))
+# class_levels <- c("Glucocorticoids","csDMARDs","Anti-TNF","Anti-IL-1","Anti-IL-6","Others",
+#                   "Colchicine","Immunomodulators","JAKi","B-cell targeted therapy")
+# tar_cls <- c("Anti-TNF","Anti-IL-1","Anti-IL-6","JAKi","B-cell targeted therapy")
+# eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
+# d <- treat[treat$Stage %in% stages, ]
+# d$Number <- trimws(as.character(d$Number))
+# d$gene <- toupper(trimws(as.character(metainfo$gene)[match(d$Number, metainfo$ID)]))
+# rows <- list(); bad <- character(0)
+# for (i in seq_len(nrow(d))) {
+#   v <- d[[eff_col]][i]
+#   if (is.na(v) || trimws(as.character(v)) %in% invalid_drug) next
+#   for (pt in strsplit(as.character(v), ",|、|;|；|\n")[[1]]) {
+#     dg <- trimws(pt)
+#     if (dg == "" || tolower(dg) %in% invalid_drug) next
+#     hit <- map_df[tolower(dg) == map_df$key, ]
+#     if (nrow(hit) == 0) bad <- c(bad, dg)
+#     cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
+#     rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], gene = d$gene[i], drug = dg, class = cls, stringsAsFactors = FALSE)
+#   }
+# }
+# long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
+# agg <- long %>% count(gene, drug, class, name = "n") %>% group_by(gene) %>%
+#   mutate(denom = sum(n), prop = n / denom, lab = paste0(rh(prop * 100, 1), "%")) %>% ungroup()
+# drug_lv <- agg %>% group_by(drug) %>% summarise(t = sum(n), .groups = "drop") %>% arrange(desc(t)) %>% pull(drug)
+# gene_lv <- rev(intersect(gene_order, unique(agg$gene)))
+# prop_lim <- range(rh(agg$prop * 100, 1) / 100)
+# theme_hm <- function() {
+#   theme_classic() + theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+#                           panel.spacing.x = unit(0.2, "lines"),
+#                           strip.background = element_rect(fill = "gray95", color = "black", linewidth = 0.4),
+#                           strip.text = element_text(color = "black", size = 8, face = "bold"),
+#                           axis.text.x = element_text(angle = 45, hjust = 1, color = "black", size = 6),
+#                           axis.text.y = element_text(color = "black", size = 7),
+#                           axis.ticks = element_line(color = "black"), axis.line = element_line(color = "black"),
+#                           legend.position = "top", plot.title = element_text(color = "black", size = 9))
+# }
+# heat_sub <- function(cls, title, low = "#FFEFC1", high = "#BB0021") {
+#   a <- agg %>% filter(class %in% cls) %>%
+#     mutate(gene = factor(gene, levels = gene_lv), drug = factor(drug, levels = drug_lv),
+#            class = factor(class, levels = intersect(class_levels, unique(class))))
+#   ggplot(a, aes(drug, gene, fill = prop)) +
+#     geom_tile(color = "white", linewidth = 0.4) +
+#     geom_text(aes(label = lab), size = 2, color = "black") +
+#     scale_fill_gradient(low = low, high = high, limits = prop_lim, name = "Share of entries") +
+#     facet_grid(. ~ class, scales = "free_x", space = "free_x", drop = TRUE) +
+#     labs(x = NULL, y = NULL, title = title) + theme_hm()
+# }
+# p_non <- heat_sub(setdiff(class_levels, tar_cls), "Non-targeted agents")
+# p_tar <- heat_sub(tar_cls, "Targeted agents")
+# p_both <- p_non / p_tar + plot_layout(heights = c(1, 0.75))
+# cls_sum <- long %>% count(class, name = "n") %>% mutate(denom = sum(n), frac = paste0(n, "/", denom),
+#                                                         pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
+# print(bad)
+# print(nrow(long), digits = 12)
+# print(as.data.frame(cls_sum), digits = 12, row.names = FALSE)
+# p_non
+# p_tar
+# p_both
+# 
+# 
+# library(openxlsx); library(dplyr); library(tidyr)
+# rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
+# treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
+# metainfo <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+# colnames(treat) <- make.names(colnames(treat)); colnames(metainfo) <- make.names(colnames(metainfo))
+# stages <- c("Before genetic diagnosis", "Maximum disease activity", "Max response", "Last follow-up")
+# invalid_drug <- c("unused","no","unknown","yes","")
+# drug_class <- list(
+#   "Glucocorticoids" = c("Prednisone","Prednisolone","Methylprednisolone","Dexamethasone","Hydrocortisone"),
+#   "csDMARDs" = c("Methotrexate (MTX)","Sulfasalazine","Cyclosporine","Azathioprine","Cyclophosphamide","Hydroxychloroquine (HCQ)","Mycophenolate mofetil (MMF)"),
+#   "Anti-TNF" = c("Etanercept","Adalimumab","Infliximab","Golimumab"),
+#   "Anti-IL-1" = c("Anakinra","Canakinumab","Firsekibart"),
+#   "Anti-IL-6" = "Tocilizumab",
+#   "Others" = c("Intravenous immunoglobulin","Growth hormone","Vitamin D","Furosemide","Plasma exchange","Antibiotics"),
+#   "Colchicine" = "Colchicine",
+#   "Immunomodulators" = "Thalidomide",
+#   "JAKi" = c("Tofacitinib","Baricitinib","Ruxolitinib","Upadacitinib"),
+#   "B-cell targeted therapy" = c("Rituximab","Belimumab"),
+#   "NSAIDs" = c("Ibuprofen","Naproxen","Diclofenac","Indomethacin","Celecoxib"),
+#   "Antibiotic agents" = c("Penicillin","Cephalosporins","Carbapenems","Macrolides","Quinolones","Glycopeptides"))
+# map_df <- data.frame(drug = unlist(drug_class, use.names = FALSE), class = rep(names(drug_class), lengths(drug_class)), stringsAsFactors = FALSE)
+# map_df$key <- tolower(trimws(map_df$drug))
+# eff_col <- grep("Effective", colnames(treat), value = TRUE)[1]
+# d <- treat[treat$Stage %in% stages, ]
+# d$Number <- trimws(as.character(d$Number))
+# d$gene <- toupper(trimws(as.character(metainfo$gene)[match(d$Number, metainfo$ID)]))
+# rows <- list(); bad <- character(0)
+# for (i in seq_len(nrow(d))) {
+#   v <- d[[eff_col]][i]
+#   if (is.na(v) || trimws(as.character(v)) %in% invalid_drug) next
+#   for (pt in strsplit(as.character(v), ",|、|;|；|\n")[[1]]) {
+#     dg <- trimws(pt)
+#     if (dg == "" || tolower(dg) %in% invalid_drug) next
+#     hit <- map_df[tolower(dg) == map_df$key, ]
+#     if (nrow(hit) == 0) bad <- c(bad, dg)
+#     cls <- if (nrow(hit) > 0) hit$class[1] else "Others"
+#     rows[[length(rows) + 1]] <- data.frame(Number = d$Number[i], Stage = d$Stage[i], gene = d$gene[i], drug = dg, class = cls, stringsAsFactors = FALSE)
+#   }
+# }
+# long <- do.call(rbind, rows) %>% distinct(Number, Stage, drug, .keep_all = TRUE)
+# tot <- nrow(long)
+# drug_tab <- long %>% count(gene, drug, class, name = "n") %>% group_by(gene) %>%
+#   mutate(denom = sum(n), frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% ungroup() %>%
+#   select(gene, class, drug, n, denom, frac, pct_raw, pct) %>% arrange(gene, class, desc(n))
+# class_tab <- long %>% count(class, name = "n") %>% mutate(denom = sum(n), frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
+# drug_all <- long %>% count(drug, class, name = "n") %>% mutate(denom = tot, frac = paste0(n, "/", denom), pct_raw = n / denom * 100, pct = rh(pct_raw, 2)) %>% arrange(desc(n))
+# gene_tab <- long %>% count(gene, name = "entries")
+# print(bad)
+# print(tot, digits = 12)
+# print(as.data.frame(gene_tab), row.names = FALSE)#sum(gene_tab$entries)  116  whole entries
+# print(as.data.frame(class_tab), digits = 12, row.names = FALSE)# sum(class_tab$n) 116 3A pie
+# print(as.data.frame(drug_all), digits = 12, row.names = FALSE)#3A bar
+# print(as.data.frame(drug_tab), digits = 12, row.names = FALSE)# sum(drug_tab$n) 116 3B
 
 
 ######2 sig use (no result was detected with p.adjust < 0.05)
