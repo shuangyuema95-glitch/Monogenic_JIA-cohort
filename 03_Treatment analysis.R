@@ -198,7 +198,7 @@ View(cls)
 
 #######1227 adding check data code for part (2) and (3)
 library(openxlsx); library(dplyr); library(ggplot2); library(patchwork)
-rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
+rh <- function(x, n = 4) { s <- 10^n; floor(x * s + 0.5) / s }
 ##### shared setup
 treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx", check.names = FALSE)
 meta <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
@@ -268,7 +268,7 @@ stage_hm <- function(value = c("n","prop"), grp = c("gene","pathway"), low = "#F
   value <- match.arg(value); grp <- match.arg(grp)
   x <- long; x$grp <- x[[grp]]
   agg <- x %>% dplyr::count(Stage, grp, drug, class, name = "n") %>% dplyr::group_by(Stage, grp) %>%
-    dplyr::mutate(prop = n / sum(n), lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%")) %>% dplyr::ungroup()
+    dplyr::mutate(prop = n / sum(n), lab = if (value == "n") n else sprintf("%.2f%%", rh(prop * 100, 2))) %>% dplyr::ungroup()
   g_levels <- if (grp == "gene") rev(intersect(gene_order, unique(agg$grp))) else rev(intersect(pathway_order, unique(agg$grp)))
   d_levels <- agg %>% dplyr::group_by(drug) %>% dplyr::summarise(t = sum(n), .groups = "drop") %>% dplyr::arrange(desc(t)) %>% dplyr::pull(drug)
   out <- lapply(stages, function(s) {
@@ -310,7 +310,7 @@ pool_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", high = "
   a <- agg3 %>% dplyr::filter(class %in% cls) %>%
     dplyr::mutate(gene = factor(gene, levels = gene_lv), drug = factor(drug, levels = drug_lv),
                   class = factor(class, levels = intersect(class_levels, unique(class))),
-                  lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+                  lab = if (value == "n") n else sprintf("%.2f%%", rh(prop * 100, 2)))
   lim <- if (value == "n") c(0, max(agg3$n)) else c(0, 1)
   fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
   ggplot(a, aes(drug, gene, fill = .data[[value]])) +
@@ -345,12 +345,12 @@ print(as.data.frame(drug_all), row.names = FALSE)
 print(as.data.frame(drug_tab), row.names = FALSE)
 
 
+
 #####adding
 ##### total using durgs  same method as (2) (four stages, seperately) and (3) (total 4 stages)
 library(openxlsx); library(dplyr); library(ggplot2); library(patchwork)
 rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
 
-##### shared setup
 treat <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\treatment data.xlsx")
 meta <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
 colnames(meta) <- make.names(colnames(meta))
@@ -414,7 +414,7 @@ use_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", high = "#
   a <- use_agg %>% dplyr::filter(class %in% cls) %>%
     dplyr::mutate(gene = factor(gene, levels = use_gene_lv), drug = factor(drug, levels = use_drug_lv),
                   class = factor(class, levels = intersect(class_levels, unique(class))),
-                  lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+                  lab = if (value == "n") n else sprintf("%.2f%%", rh(prop * 100, 2)))
   lim <- if (value == "n") c(0, max(use_agg$n)) else c(0, 1)
   fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
   ggplot(a, aes(drug, gene, fill = .data[[value]])) +
@@ -428,8 +428,10 @@ use_non_n <- use_hm("n", non_cls, "Non-targeted agents")
 use_non_p <- use_hm("prop", non_cls, "Non-targeted agents")
 use_tar_n <- use_hm("n", tar_cls, "Targeted agents")
 use_tar_p <- use_hm("prop", tar_cls, "Targeted agents")
+use_tar_p
+use_tar_n
 
-##### pooled check
+
 use_tot <- nrow(use_long)
 use_gene_tab <- use_long %>% dplyr::count(gene, name = "entries")
 use_class_tab <- use_long %>% dplyr::count(class, name = "n") %>% dplyr::mutate(denom = use_tot, frac = paste0(n, "/", denom), pct = rh(n / denom * 100, 2)) %>% dplyr::arrange(desc(n))
@@ -439,6 +441,7 @@ print(as.data.frame(use_gene_tab), row.names = FALSE)
 print(as.data.frame(use_class_tab), row.names = FALSE)
 print(as.data.frame(use_drug_tab), row.names = FALSE)
 
+##### stage heatmaps, per-stage independent denominators
 ##### stage heatmaps, per-stage independent denominators
 use_stage_agg <- use_long %>% dplyr::mutate(Stage = factor(Stage, levels = stages)) %>%
   dplyr::count(Stage, gene, target_group, drug, class, name = "n") %>%
@@ -450,10 +453,10 @@ use_stage_hm <- function(value = c("n","prop"), cls, title, low = "#F1BAAB", hig
   out <- lapply(stages, function(s) {
     a <- base %>% dplyr::filter(Stage == s)
     if (nrow(a) == 0) return(ggplot() + theme_void())
-    a <- a %>% dplyr::mutate(gene = factor(gene, levels = rev(intersect(use_gene_lv, unique(gene)))),
+    a <- a %>% dplyr::mutate(gene = factor(gene, levels = intersect(use_gene_lv, unique(gene))),
                              drug = factor(drug, levels = intersect(dl, unique(drug))),
                              class = factor(class, levels = intersect(class_levels, unique(class))),
-                             lab = if (value == "n") n else paste0(rh(prop * 100, 1), "%"))
+                             lab = if (value == "n") n else sprintf("%.2f%%", rh(prop * 100, 2)))
     lim <- if (value == "n") c(0, max(base$n)) else c(0, 1)
     fill_lab <- if (value == "n") "No. of entries" else "Share of entries"
     ggplot(a, aes(drug, gene, fill = .data[[value]])) +
@@ -473,6 +476,7 @@ use_stage_tar_n <- use_stage_hm("n", tar_cls, "Targeted")
 use_stage_tar_p <- use_stage_hm("prop", tar_cls, "Targeted")
 use_stage_tar_p$`Max response`
 
+
 ##### stage check
 use_stage_tot <- use_stage_agg %>% dplyr::count(Stage, name = "entries")
 use_stage_grp <- use_stage_agg %>% dplyr::count(Stage, target_group, name = "entries")
@@ -481,11 +485,6 @@ use_stage_drug_tab <- use_stage_agg %>% dplyr::mutate(frac = paste0(n, "/", deno
 print(as.data.frame(use_stage_tot), row.names = FALSE)
 print(as.data.frame(use_stage_grp), row.names = FALSE)
 print(as.data.frame(use_stage_drug_tab), row.names = FALSE)
-
-
-
-
-
 
 #####(2)使用有效药物列 区分基因 区分阶段 热图 和 bubble plot
 # library(openxlsx); library(dplyr); library(tidyr); library(ggplot2); library(patchwork)
