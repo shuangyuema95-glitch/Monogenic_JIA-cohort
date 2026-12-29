@@ -98,6 +98,11 @@ prop_bar<-ggplot(pheno_prop, aes(x = System, y = Percentage)) +
   theme(axis.text = element_text(color = "black", size = 8))
 
 prop_bar
+prop_bar$data$Positive_n/prop_bar$data$Evaluated_n
+round(prop_bar$data$Positive_n/prop_bar$data$Evaluated_n,4)
+rh <- function(x, n = 4) { s <- 10^n; floor(x * s + 0.5) / s }
+rh(prop_bar$data$Positive_n/prop_bar$data$Evaluated_n)
+
 
 #####(3)Pie chart for total proportion
 pheno_prop <- pheno_prop[order(-pheno_prop$Percentage), ]
@@ -330,21 +335,162 @@ res_sd
 sprintf("%.2f", res_sd$tab$mean_pct)
 sprintf("%.2f", res_sd$ta$sd_pct)
 
-# res_cv <- plot_sys_consistency(pheno_by_pathway, dispersion = "cv",
-#                                size = 4.6, edge = 0.8, color = "#6699CC",
-#                                border = TRUE, border_col = "black",
-#                                panel_border = TRUE, panel_col = "black", panel_w = 0.1,
-#                                mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
-#                                label = TRUE, label_size = 2.2,
-#                                xlab = "Mean positivity across pathway groups (%)",
-#                                ylab = "CV across groups") 
 
-(res_range$plot | res_iqr$plot) / (res_sd$plot | res_cv$plot) +
-  patchwork::plot_annotation(tag_levels = "A")
+###because of round reason,checked it again
+library(openxlsx); library(dplyr)
 
-res_sd$plot
-res_sd$tab
+rh <- function(x, n = 2) { s <- 10^n; floor(x * s + 0.5) / s }
 
+clinidata <- read.xlsx("E:\\Cohort PPT\\JIA\\code\\Clinical data.xlsx")
+metainfo  <- read.xlsx("E:\\Cohort PPT\\JIA\\0903_Clean case.xlsx")
+metainfo  <- metainfo[!metainfo$ID %in% c("P3", "P16", "P28"), ]
+
+stopifnot(identical(as.character(as.matrix(clinidata[2, 3:35])), metainfo$gene))
+
+y1 <- as.data.frame(t(data.frame(c("category", "pathway", metainfo$pathway))))
+colnames(y1) <- colnames(clinidata)
+clinidata2 <- rbind(clinidata, y1)
+rownames(clinidata2)[nrow(clinidata2)] <- nrow(clinidata2)
+
+sys_list <- unique(grep("ystem", unique(clinidata2$Number), value = TRUE))
+pt_cols  <- grep("^P\\d+$", colnames(clinidata2), value = TRUE)
+
+Count_prop <- function(sysdata, sys_list, pt_cols) {
+  sub <- sysdata[sysdata$Number %in% sys_list, c("Number", pt_cols)]
+  build <- function(flag) {
+    m <- t(vapply(pt_cols, function(pt) {
+      v <- sub[[pt]]
+      keep <- !is.na(v) & flag(v)
+      as.integer(sys_list %in% sub$Number[keep])
+    }, integer(length(sys_list))))
+    dimnames(m) <- list(pt_cols, sys_list)
+    m
+  }
+  exist <- build(function(v) v == "yes")
+  eval  <- build(function(v) v != "not available")
+  prop <- data.frame(System = sys_list,
+                     Positive_n = colSums(exist),
+                     Evaluated_n = colSums(eval))
+  prop$Percentage_raw <- prop$Positive_n / prop$Evaluated_n * 100
+  prop$Percentage <- rh(prop$Percentage_raw, 2)
+  list(prop = prop, exist = exist, eval = eval)
+}
+
+overall <- Count_prop(clinidata2, sys_list, pt_cols)
+pheno_prop <- overall$prop
+
+pt_pathway <- setNames(unlist(clinidata2[nrow(clinidata2), pt_cols]), pt_cols)
+pathways <- unique(pt_pathway)
+pathways <- pathways[!is.na(pathways) & trimws(pathways) != ""]
+
+pheno_by_pathway <- do.call(rbind, lapply(pathways, function(pw) {
+  pts <- names(pt_pathway)[!is.na(pt_pathway) & pt_pathway == pw]
+  cp <- Count_prop(clinidata2, sys_list, intersect(pt_cols, pts))
+  cbind(Pathway = pw, cp$prop, n_patients = length(pts))
+}))
+rownames(pheno_by_pathway) <- NULL
+print(pheno_by_pathway, digits = 4)
+
+chk <- pheno_by_pathway
+chk$Pct_round <- round(chk$Percentage_raw, 2)
+cat("\n-- rows changed by half-up rounding --\n")
+print(chk[chk$Pct_round != chk$Percentage,
+          c("Pathway", "System", "Positive_n", "Evaluated_n", "Pct_round", "Percentage")])
+
+cat("\n-- mean and SD across pathways (on raw percentages) --\n")
+sys_sum <- pheno_by_pathway %>%
+  filter(Evaluated_n > 0, !is.na(Percentage_raw)) %>%
+  group_by(System) %>%
+  summarise(n_groups = n(), mean_pct = mean(Percentage_raw),
+            sd_pct = sd(Percentage_raw), .groups = "drop") %>%
+  arrange(desc(mean_pct))
+
+print(as.data.frame(sys_sum), digits = 10)
+
+write.xlsx(as.data.frame(sys_sum),file="E://Cohort PPT//JIA//code//1229_检查MeanSD系统散点图.xlsx")
+
+####revised mean sd scatter plot 和前面一样的
+plot_sys_consistency <- function(dat, dispersion = c("range", "iqr", "sd", "cv"),
+                                 size = 2.6, edge = 0.8, color = "#6699CC",
+                                 border = TRUE, border_col = "black",
+                                 panel_border = TRUE, panel_col = "black", panel_w = .4,
+                                 mean_cut = NULL, disp_cut = NULL, cuts = TRUE,
+                                 label = TRUE, label_size = 2.2,
+                                 xlab = "Mean positivity across pathway groups (%)",
+                                 ylab = NULL) {
+  
+  dispersion <- match.arg(dispersion)
+  
+  pct <- if ("Percentage_raw" %in% names(dat)) dat$Percentage_raw else dat$Percentage
+  dat$pct_use <- pct
+  
+  tab <- dat %>%
+    dplyr::filter(Evaluated_n > 0, !is.na(pct_use)) %>%
+    dplyr::group_by(System) %>%
+    dplyr::summarise(mean_pct = mean(pct_use),
+                     min_pct  = min(pct_use),
+                     max_pct  = max(pct_use),
+                     q1       = quantile(pct_use, .25),
+                     q3       = quantile(pct_use, .75),
+                     sd_pct   = sd(pct_use),
+                     n_groups = dplyr::n(),
+                     n_min    = min(Evaluated_n),
+                     pcts     = list(pct_use), .groups = "drop") %>%
+    dplyr::mutate(range_v = max_pct - min_pct,
+                  iqr_v   = q3 - q1,
+                  sd_v    = sd_pct,
+                  cv_v    = ifelse(mean_pct > 0, sd_pct / mean_pct, NA_real_),
+                  disp    = switch(dispersion, range = range_v, iqr = iqr_v,
+                                   sd = sd_v, cv = cv_v))
+  
+  if (is.null(mean_cut)) mean_cut <- mean(tab$mean_pct, na.rm = TRUE)
+  if (is.null(disp_cut)) disp_cut <- mean(tab$disp,   na.rm = TRUE)
+  
+  tab$n_high  <- vapply(tab$pcts, function(x) sum(x >= mean_cut), 0)
+  tab$pattern <- dplyr::case_when(tab$disp >= disp_cut ~ "mixed",
+                                  tab$mean_pct >= mean_cut ~ "uniformly high",
+                                  TRUE ~ "uniformly low")
+  tab <- tab[order(-tab$mean_pct), ]
+  
+  ylab <- if (is.null(ylab)) switch(dispersion,
+                                    range = "Range across groups (pp)",
+                                    iqr   = "IQR across groups (pp)",
+                                    sd    = "SD across groups (pp)",
+                                    cv    = "CV across groups")
+  
+  p <- ggplot(tab, aes(mean_pct, disp))
+  if (border) {
+    p <- p +
+      geom_point(size = size + edge, shape = 16, colour = border_col) +
+      geom_point(size = size, shape = 16, colour = color)
+  } else {
+    p <- p + geom_point(size = size, shape = 16, colour = color)
+  }
+  if (label) p <- p + ggrepel::geom_text_repel(aes(label = System),
+                                               size = label_size, max.overlaps = 20)
+  if (cuts) p <- p +
+    geom_vline(xintercept = mean_cut, linetype = "dashed", colour = "grey55", linewidth = .3) +
+    geom_hline(yintercept = disp_cut, linetype = "dashed", colour = "grey55", linewidth = .3)
+  
+  th <- theme_classic() +
+    theme(axis.text = element_text(colour = "black", size = 8),
+          axis.title = element_text(colour = "black"))
+  
+  if (panel_border) {
+    th <- th + theme(panel.border = element_rect(colour = panel_col, fill = NA,
+                                                 linewidth = panel_w),
+                     axis.line = element_blank())
+  } else {
+    th <- th + theme(axis.line = element_line(colour = "black"))
+  }
+  
+  list(plot = p + th, tab = tab[, setdiff(names(tab), "pcts")],
+       mean_cut = mean_cut, disp_cut = disp_cut)
+}
+
+res_sd <- plot_sys_consistency(pheno_by_pathway, dispersion = "sd")
+res_sd$tab %>% filter(System == "Growth and musculoskeletal system") %>%
+  select(mean_pct, sd_pct, n_groups, n_min) %>% print(digits = 8)
 
 
 
@@ -392,6 +538,8 @@ features_prop$fea <- sapply(features_prop$fea, function(x) {
 features_prop$sys <- factor(features_prop$sys, levels = sysorder)
 features_prop <- features_prop[order(features_prop$sys, -features_prop$ratio), ]
 features_prop$fea <- factor(features_prop$fea, levels = unique(features_prop$fea[order(features_prop$sys, -features_prop$ratio)]))
+rh <- function(x, n = 4) { s <- 10^n; floor(x * s + 0.5) / s }
+features_prop$ratio<-rh(as.numeric(features_prop$yes_n)/as.numeric(features_prop$total_n))
 
 feature_prop <- ggplot(features_prop[features_prop$ratio != 0, ], aes(x = fea, y = ratio * 100)) +
   geom_col(fill = "#6699CC", width = 0.7) +
@@ -801,6 +949,7 @@ p2 <- plot_lolli(idx, "Hn", size = 5.5, color = "#6699CC", width = .75, xlab = "
 p3 <- plot_lolli(idx, "GS",  size = 3.5, color = "#EC706E", width = .6, xlab = "Gini-Simpson (GS)", xmax = 1 - 1/12)
 p4 <- plot_lolli(idx, "GSn", size = 3.5, color = "#F1BAAB", width = .6, xlab = "Normalized Gini-Simpson (GSn)", xmax = 1)
 
+library(patchwork)
 (p1 | p2) / (p3 | p4)
 
 ###(2) 计算每个基因中 各个表型受累的异质性 混乱程度 最后决定只保留系统的 不然结果不一致 不好说了
@@ -821,10 +970,103 @@ p4 <- plot_lolli(idx, "GSn", size = 3.5, color = "#F1BAAB", width = .6, xlab = "
 
 
 ###(3)将第一步 按照数格子的方法的熵值 与后面使用热图的proptab计算的  分开看各个系统比例的均值与标准差气泡图拼在一起
-library(ggplot2)
-library(dplyr)
-library(patchwork)
-library(grid)
+# library(ggplot2)
+# library(dplyr)
+# library(patchwork)
+# library(grid)
+# 
+# plot_entropy_bubble <- function(sys_feat, idx,
+#                                 sys_lev = sys_order,
+#                                 gene_lev = NULL,
+#                                 fill_cols = c("#375093", "#E8EDF1", "#DF6C63"),
+#                                 size_max = 7, lolli_size = 5.5, lolli_width = .75,
+#                                 lolli_fill = "#6699CC", stem = "gray80",
+#                                 pt_edge = "grey25", pt_stroke = .3,
+#                                 widths = c(.38, 0.55),
+#                                 show_bubble_y = FALSE,
+#                                 x_size = 7, y_size = 9,
+#                                 size_name = "SD of positivity",
+#                                 fill_name = "Mean positivity",
+#                                 xlab = "Normalized entropy (Hn)", xmax = 1) {
+#   
+#   if (is.null(gene_lev)) {
+#     gene_lev <- as.character(idx$gene)[order(idx$H)]
+#     gene_lev <- c(gene_lev, setdiff(as.character(sys_feat$gene), gene_lev))
+#   }
+#   
+#   p_lolli <- ggplot(idx, aes(x = Hn, y = factor(gene, levels = gene_lev))) +
+#     geom_segment(aes(x = 0, xend = Hn, yend = gene),
+#                  colour = stem, linewidth = lolli_width) +
+#     geom_point(shape = 21, size = lolli_size, fill = lolli_fill,
+#                colour = "black", stroke = .3) +
+#     scale_x_continuous(expand = expansion(mult = c(0, .05)), limits = c(0, xmax)) +
+#     labs(x = xlab, y = NULL) +
+#     theme_classic() +
+#     theme(axis.text.y = element_text(colour = "black", size = y_size),
+#           axis.text.x = element_text(colour = "black", size = 7),
+#           axis.title.x = element_text(colour = "black", size = 8),
+#           axis.line = element_line(colour = "black"),
+#           axis.ticks.y = element_blank())
+#   
+#   p_bub <- ggplot(sys_feat,
+#                   aes(x = factor(Number, levels = sys_lev),
+#                       y = factor(gene,  levels = gene_lev))) +
+#     geom_point(aes(size = sd_prop, fill = mean_prop), shape = 21,
+#                colour = pt_edge, stroke = pt_stroke) +
+#     scale_size_area(max_size = size_max, name = size_name) +
+#     scale_fill_gradientn(colours = fill_cols, limits = c(0, 1), name = fill_name) +
+#     labs(x = NULL, y = NULL) +
+#     theme_classic() +
+#     theme(axis.text.x = element_text(angle = 45, hjust = 1,
+#                                      colour = "black", size = x_size),
+#           axis.text.y = if (show_bubble_y) element_text(colour = "black", size = y_size) else element_blank(),
+#           axis.ticks.y = element_blank(),
+#           axis.title = element_blank(),
+#           panel.border = element_rect(colour = "black", fill = NA, linewidth = .4),
+#           axis.line = element_blank(),
+#           plot.margin = margin(5.5, 5.5, 5.5, 2, "pt"))
+#   
+#   p <- (p_lolli | p_bub) +
+#     plot_layout(widths = widths, heights = 1, guides = "collect")
+#   
+#   p <- p & theme(legend.position = "top",
+#                  legend.direction = "horizontal",
+#                  legend.box = "horizontal",
+#                  legend.title = element_text(size = 8),
+#                  legend.text  = element_text(size = 7),
+#                  legend.key.size = unit(.35, "cm"),
+#                  legend.margin = margin(0, 0, 0, 0),
+#                  legend.box.margin = margin(0, 0, 2, 0))
+#   
+#   list(plot = p, gene_lev = gene_lev)
+# }
+# 
+# res_eb <- plot_entropy_bubble(sys_feat, idx)
+# res_eb$plot
+
+library(ggplot2); library(dplyr); library(patchwork); library(grid)
+
+# sys_feat: gene x system, mean/SD of feature-level positivity
+sys_feat <- res2$prop_tab %>%
+  dplyr::filter(!is.na(prop)) %>%
+  dplyr::group_by(gene, Number) %>%
+  dplyr::summarise(K         = dplyr::n(),
+                   mean_prop = mean(prop),
+                   sd_prop   = stats::sd(prop),
+                   min_prop  = min(prop),
+                   max_prop  = max(prop),
+                   n_min     = min(n), .groups = "drop")
+
+# idx: system-level Shannon / Gini entropy per gene
+idx <- res2$stack_tab %>%
+  dplyr::group_by(gene) %>%
+  dplyr::mutate(p = prop / sum(prop), chk = sum(prop)) %>%
+  dplyr::summarise(k = 12, n_pos = sum(n), chk = first(chk),
+                   H   = -sum(ifelse(p > 0, p * log(p), 0)),
+                   Hn  = H / log(k),
+                   GS  = 1 - sum(p^2),
+                   GSn = GS / (1 - 1/k)) %>%
+  dplyr::arrange(desc(H))
 
 plot_entropy_bubble <- function(sys_feat, idx,
                                 sys_lev = sys_order,
@@ -839,17 +1081,13 @@ plot_entropy_bubble <- function(sys_feat, idx,
                                 size_name = "SD of positivity",
                                 fill_name = "Mean positivity",
                                 xlab = "Normalized entropy (Hn)", xmax = 1) {
-  
   if (is.null(gene_lev)) {
     gene_lev <- as.character(idx$gene)[order(idx$H)]
     gene_lev <- c(gene_lev, setdiff(as.character(sys_feat$gene), gene_lev))
   }
-  
   p_lolli <- ggplot(idx, aes(x = Hn, y = factor(gene, levels = gene_lev))) +
-    geom_segment(aes(x = 0, xend = Hn, yend = gene),
-                 colour = stem, linewidth = lolli_width) +
-    geom_point(shape = 21, size = lolli_size, fill = lolli_fill,
-               colour = "black", stroke = .3) +
+    geom_segment(aes(x = 0, xend = Hn, yend = gene), colour = stem, linewidth = lolli_width) +
+    geom_point(shape = 21, size = lolli_size, fill = lolli_fill, colour = "black", stroke = .3) +
     scale_x_continuous(expand = expansion(mult = c(0, .05)), limits = c(0, xmax)) +
     labs(x = xlab, y = NULL) +
     theme_classic() +
@@ -858,42 +1096,29 @@ plot_entropy_bubble <- function(sys_feat, idx,
           axis.title.x = element_text(colour = "black", size = 8),
           axis.line = element_line(colour = "black"),
           axis.ticks.y = element_blank())
-  
-  p_bub <- ggplot(sys_feat,
-                  aes(x = factor(Number, levels = sys_lev),
-                      y = factor(gene,  levels = gene_lev))) +
-    geom_point(aes(size = sd_prop, fill = mean_prop), shape = 21,
-               colour = pt_edge, stroke = pt_stroke) +
+  p_bub <- ggplot(sys_feat, aes(x = factor(Number, levels = sys_lev), y = factor(gene, levels = gene_lev))) +
+    geom_point(aes(size = sd_prop, fill = mean_prop), shape = 21, colour = pt_edge, stroke = pt_stroke) +
     scale_size_area(max_size = size_max, name = size_name) +
     scale_fill_gradientn(colours = fill_cols, limits = c(0, 1), name = fill_name) +
     labs(x = NULL, y = NULL) +
     theme_classic() +
-    theme(axis.text.x = element_text(angle = 45, hjust = 1,
-                                     colour = "black", size = x_size),
+    theme(axis.text.x = element_text(angle = 45, hjust = 1, colour = "black", size = x_size),
           axis.text.y = if (show_bubble_y) element_text(colour = "black", size = y_size) else element_blank(),
-          axis.ticks.y = element_blank(),
-          axis.title = element_blank(),
+          axis.ticks.y = element_blank(), axis.title = element_blank(),
           panel.border = element_rect(colour = "black", fill = NA, linewidth = .4),
           axis.line = element_blank(),
           plot.margin = margin(5.5, 5.5, 5.5, 2, "pt"))
-  
-  p <- (p_lolli | p_bub) +
-    plot_layout(widths = widths, heights = 1, guides = "collect")
-  
-  p <- p & theme(legend.position = "top",
-                 legend.direction = "horizontal",
-                 legend.box = "horizontal",
-                 legend.title = element_text(size = 8),
-                 legend.text  = element_text(size = 7),
-                 legend.key.size = unit(.35, "cm"),
-                 legend.margin = margin(0, 0, 0, 0),
+  p <- (p_lolli | p_bub) + plot_layout(widths = widths, heights = 1, guides = "collect")
+  p <- p & theme(legend.position = "top", legend.direction = "horizontal", legend.box = "horizontal",
+                 legend.title = element_text(size = 8), legend.text = element_text(size = 7),
+                 legend.key.size = unit(.35, "cm"), legend.margin = margin(0, 0, 0, 0),
                  legend.box.margin = margin(0, 0, 2, 0))
-  
   list(plot = p, gene_lev = gene_lev)
 }
 
 res_eb <- plot_entropy_bubble(sys_feat, idx)
 res_eb$plot
+
 
 
 ###2 add bar plot or bubble plot for pheatmap features, estimating the mean prop and sd value (using  prop_tab)
@@ -979,7 +1204,7 @@ res_bar <- plot_feat_hetero(feat_stat, type = "bar")
 
 res_bub$plot
 res_bar$plot
-
+write.xlsx(res_bar$tab,file="E:\\Cohort PPT\\JIA\\code\\热图开头的mean_sd 柱状图数据.xlsx")
 
 ######5 gene-phenotype heatmap,grouped by patients
 plot_pheno_heatmap_by_patient <- function(clin_path, sys_order,
